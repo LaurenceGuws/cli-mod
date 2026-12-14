@@ -2,34 +2,10 @@
 const std = @import("std");
 const cli = @import("cli");
 
-const Action = enum { picker, app, status, focus, capture, launch };
-const G = cli.Grammar(Action);
-const root: G.Command = .{
-    .name = "desk",
-    .description = "Desktop control",
-    .action = .picker,
-    .arguments = &.{.{ .name = "APP", .description = "Application name", .min = 0, .max = 4 }},
-    .options = &.{.{ .name = "socket", .short = 's', .description = "Endpoint", .kind = .text, .value_name = "PATH", .inherited = true }},
-    .children = &.{
-        .{ .name = "apps", .description = "Open an application", .action = .app, .arguments = &.{
-            .{ .name = "APP", .description = "Application name", .max = 4 },
-        } },
-        .{ .name = "window", .aliases = &.{"win"}, .description = "Window commands", .children = &.{
-            .{ .name = "status", .description = "Inspect windows", .action = .status },
-            .{ .name = "focus", .aliases = &.{"f"}, .description = "Focus a window", .action = .focus, .examples = &.{"desk window focus 42 --agent operator"}, .arguments = &.{
-                .{ .name = "ID", .description = "Window ID", .kind = .unsigned },
-            }, .options = &.{
-                .{ .name = "agent", .short = 'a', .description = "Agent name", .kind = .text, .value_name = "NAME", .required = true },
-                .{ .name = "warp", .description = "Warp pointer" },
-                .{ .name = "x", .description = "Signed coordinate", .kind = .signed },
-            } },
-        } },
-        .{ .name = "capture", .description = "Capture a region", .action = .capture, .arguments = &.{
-            .{ .name = "X", .description = "Signed coordinate", .kind = .signed },
-        } },
-        .{ .name = "launch", .description = "Forward exact application arguments", .action = .launch, .forward = true },
-    },
-};
+const fixture = @import("fixture.zig");
+const Action = fixture.Action;
+const G = fixture.G;
+const root = fixture.root;
 
 fn parse(argv: []const []const u8, scratch: []cli.Binding) G.Result {
     return G.parse(&root, argv, scratch, .{});
@@ -468,3 +444,180 @@ const long_help =
     \\Use -- before literal positional arguments that begin with a dash.
     \\
 ;
+
+fn complete(
+    argv: []const []const u8,
+    prefix: []const u8,
+    scratch: []cli.Binding,
+    candidates: []cli.Candidate,
+) G.CompletionResult {
+    return G.complete(&root, argv, prefix, scratch, candidates, .{});
+}
+
+fn expectCandidates(result: G.Completion, expected: []const []const u8) !void {
+    try std.testing.expectEqual(expected.len, result.candidates.len);
+    for (result.candidates, expected) |candidate, word| {
+        var bytes: [128]u8 = undefined;
+        var writer = std.Io.Writer.fixed(&bytes);
+        try candidate.writeValue(&writer);
+        try std.testing.expectEqualStrings(word, writer.buffered());
+        try std.testing.expectEqual(word.len, candidate.byteLen());
+        try std.testing.expect(candidate.description.len != 0);
+    }
+}
+
+test "completion resolves root and nested aliases without executing an action" {
+    var scratch: [16]cli.Binding = undefined;
+    var candidates: [32]cli.Candidate = undefined;
+    const first = complete(&.{}, "wi", &scratch, &candidates).suggestions;
+    try expectCandidates(first, &.{ "window", "win" });
+    try std.testing.expectEqualStrings("APP", first.value.?.source.argument.name);
+    try std.testing.expect(!first.value.?.accepts(first.scope, "window"));
+    try std.testing.expect(!first.value.?.accepts(first.scope, "help"));
+    try std.testing.expect(first.value.?.accepts(first.scope, "Window Editor"));
+    const group = complete(&.{"win"}, "f", &scratch, &candidates).suggestions;
+    try expectCandidates(group, &.{ "focus", "f" });
+    try std.testing.expectEqualStrings("window", group.scope.current().name);
+    try std.testing.expect(group.value == null);
+    const help = complete(&.{ "help", "win" }, "", &scratch, &candidates).suggestions;
+    try expectCandidates(help, &.{ "status", "focus", "f" });
+    try std.testing.expect(help.value == null);
+}
+
+test "completion offers only unused options visible in the resolved scope" {
+    var scratch: [16]cli.Binding = undefined;
+    var candidates: [32]cli.Candidate = undefined;
+    const first = complete(&.{ "win", "f" }, "--", &scratch, &candidates).suggestions;
+    try expectCandidates(first, &.{ "--socket", "--agent", "--warp", "--x", "--help", "--" });
+    const after = complete(&.{ "-s", "endpoint", "win", "f", "--agent=operator", "42", "--warp" }, "-", &scratch, &candidates).suggestions;
+    try expectCandidates(after, &.{ "--x", "--help", "-h" });
+    try std.testing.expectEqual(@as(usize, 4), after.bindings.len);
+    try std.testing.expect(after.value == null);
+    const group = complete(&.{"win"}, "-", &scratch, &candidates).suggestions;
+    try expectCandidates(group, &.{ "--socket", "-s", "--help", "-h" });
+    const root_version = complete(&.{}, "--v", &scratch, &candidates).suggestions;
+    try expectCandidates(root_version, &.{"--version"});
+    try std.testing.expect(complete(&.{"win"}, "--v", &scratch, &candidates).suggestions.candidates.len == 0);
+}
+
+test "dynamic option requests distinguish attached and separate values" {
+    var scratch: [16]cli.Binding = undefined;
+    var candidates: [32]cli.Candidate = undefined;
+    const separate = complete(&.{ "win", "f", "-a" }, "op", &scratch, &candidates).suggestions;
+    try std.testing.expectEqual(@as(usize, 0), separate.candidates.len);
+    try std.testing.expectEqualStrings("agent", separate.value.?.source.option.name);
+    try std.testing.expectEqualStrings("op", separate.value.?.prefix);
+    try std.testing.expectEqualStrings("", separate.value.?.attachment);
+    try std.testing.expect(!separate.value.?.accepts(separate.scope, "--warp"));
+    try std.testing.expect(separate.value.?.accepts(separate.scope, "operator name"));
+
+    const attached = complete(&.{ "win", "f" }, "--agent=op", &scratch, &candidates).suggestions;
+    try std.testing.expectEqualStrings("--agent=", attached.value.?.attachment);
+    try std.testing.expectEqualStrings("op", attached.value.?.prefix);
+    try std.testing.expect(attached.value.?.accepts(attached.scope, "-operator"));
+    try std.testing.expect(!attached.value.?.accepts(attached.scope, "bad\x00value"));
+    var bytes: [128]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    try attached.value.?.writeReplacement(attached.scope, "operator name", &writer);
+    try std.testing.expectEqualStrings("--agent=operator name", writer.buffered());
+
+    const signed = complete(&.{ "win", "f" }, "--x=-", &scratch, &candidates).suggestions;
+    try std.testing.expectEqualStrings("--x=", signed.value.?.attachment);
+    try std.testing.expectEqualStrings("-", signed.value.?.prefix);
+    try std.testing.expect(signed.value.?.accepts(signed.scope, "-42"));
+    try std.testing.expect(!signed.value.?.accepts(signed.scope, "42x"));
+    writer = .fixed(&bytes);
+    try std.testing.expectError(error.InvalidCandidate, signed.value.?.writeReplacement(signed.scope, "42x", &writer));
+    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
+    try std.testing.expect(complete(&.{ "win", "f" }, "--warp=", &scratch, &candidates).suggestions.value == null);
+    try std.testing.expect(complete(&.{ "win", "f", "--agent=op" }, "--agent=", &scratch, &candidates).suggestions.value == null);
+}
+
+test "dynamic positional requests preserve prior values and literal mode" {
+    var scratch: [16]cli.Binding = undefined;
+    var candidates: [32]cli.Candidate = undefined;
+    const apps = complete(&.{ "apps", "Alpha" }, "Ed", &scratch, &candidates).suggestions;
+    try std.testing.expectEqualStrings("APP", apps.value.?.source.argument.name);
+    try std.testing.expectEqualStrings("Ed", apps.value.?.prefix);
+    try std.testing.expectEqualStrings("Alpha", apps.bindings[0].value.text);
+    try std.testing.expect(apps.value.?.accepts(apps.scope, "Editor with spaces"));
+    // Matching can be fuzzy: validity is not a second prefix filter.
+    try std.testing.expect(apps.value.?.accepts(apps.scope, "Ghostty"));
+    try std.testing.expect(!apps.value.?.accepts(apps.scope, "--help"));
+    const literal = complete(&.{"--"}, "-", &scratch, &candidates).suggestions;
+    try std.testing.expect(literal.value.?.literal);
+    try std.testing.expectEqual(@as(usize, 0), literal.candidates.len);
+    try std.testing.expect(literal.value.?.accepts(literal.scope, "--help"));
+    try std.testing.expect(literal.value.?.accepts(literal.scope, "window"));
+    const signed = complete(&.{"capture"}, "-", &scratch, &candidates).suggestions;
+    try std.testing.expect(signed.value.?.accepts(signed.scope, "-17"));
+    try std.testing.expect(!signed.value.?.accepts(signed.scope, "unsigned text"));
+    const after_root_option = complete(&.{ "-s", "endpoint" }, "he", &scratch, &candidates).suggestions;
+    try std.testing.expect(after_root_option.value.?.accepts(after_root_option.scope, "help"));
+    const full = complete(&.{ "apps", "a", "b", "c", "d" }, "", &scratch, &candidates).suggestions;
+    try std.testing.expect(full.value == null);
+}
+
+test "completion stops interpreting after forwarding or terminal help and version" {
+    var scratch: [8]cli.Binding = undefined;
+    var candidates: [32]cli.Candidate = undefined;
+    const forwarded = complete(&.{ "launch", "--", "/bin/demo", "--help", "" }, "--s", &scratch, &candidates).suggestions;
+    try std.testing.expectEqual(@as(usize, 3), forwarded.forwarded.?.len);
+    try std.testing.expectEqualStrings("--help", forwarded.forwarded.?[1]);
+    try std.testing.expectEqualStrings("", forwarded.forwarded.?[2]);
+    try std.testing.expectEqual(@as(usize, 0), forwarded.candidates.len);
+    try std.testing.expect(forwarded.value == null);
+    const empty_tail = complete(&.{ "launch", "--" }, "", &scratch, &candidates).suggestions;
+    try std.testing.expect(empty_tail.forwarded != null);
+    try std.testing.expectEqual(@as(usize, 0), empty_tail.forwarded.?.len);
+    for ([_][]const []const u8{ &.{"--version"}, &.{ "win", "f", "--help" } }) |argv| {
+        const closed = complete(argv, "", &scratch, &candidates).suggestions;
+        try std.testing.expectEqual(@as(usize, 0), closed.candidates.len);
+        try std.testing.expect(closed.value == null);
+        try std.testing.expect(closed.forwarded == null);
+    }
+}
+
+test "partial scan shares hard failures with the complete parser" {
+    var scratch: [8]cli.Binding = undefined;
+    var candidates: [32]cli.Candidate = undefined;
+    for ([_][]const []const u8{
+        &.{ "win", "missing" },
+        &.{ "win", "f", "--warp", "--warp" },
+        &.{ "win", "f", "--agent", "--warp" },
+        &.{ "win", "f", "bad" },
+        &.{ "win", "--" },
+        &.{ "help", "missing" },
+    }) |argv| {
+        const full = parse(argv, &scratch).failure;
+        const partial = complete(argv, "", &scratch, &candidates).failure;
+        try std.testing.expectEqual(full.code, partial.code);
+        try std.testing.expectEqual(full.index, partial.index);
+        try std.testing.expectEqual(full.scope.current(), partial.scope.current());
+    }
+    // Only genuinely incomplete syntax becomes a completion context.
+    try std.testing.expectEqual(cli.Code.missing_value, parse(&.{ "win", "f", "--agent" }, &scratch).failure.code);
+    try std.testing.expect(complete(&.{ "win", "f", "--agent" }, "", &scratch, &candidates).suggestions.value != null);
+}
+
+test "completion capacity failures publish no partial list and respect replacement budgets" {
+    var scratch: [4]cli.Binding = undefined;
+    var candidates: [1]cli.Candidate = undefined;
+    try std.testing.expectEqual(cli.Code.candidate_storage_exhausted, complete(&.{}, "wi", &scratch, &candidates).failure.code);
+    try std.testing.expectEqual(cli.Code.too_many_tokens, G.complete(&root, &.{"win"}, "", &scratch, &candidates, .{ .tokens = 1 }).failure.code);
+    try std.testing.expectEqual(cli.Code.too_many_bytes, G.complete(&root, &.{"win"}, "abc", &scratch, &candidates, .{ .bytes = 5 }).failure.code);
+    const short = G.complete(&root, &.{}, "wi", &scratch, &candidates, .{ .bytes = 3 }).suggestions;
+    try expectCandidates(short, &.{"win"});
+    try std.testing.expect(!short.value.?.accepts(short.scope, "longer"));
+    const attached = G.complete(&root, &.{ "win", "f" }, "--x=", &scratch, &candidates, .{ .bytes = 10 }).suggestions;
+    try std.testing.expectEqual(@as(usize, 2), attached.value.?.max_bytes);
+    try std.testing.expect(attached.value.?.accepts(attached.scope, "-1"));
+    try std.testing.expect(!attached.value.?.accepts(attached.scope, "-12"));
+    var none: [0]cli.Binding = .{};
+    try std.testing.expectEqual(cli.Code.storage_exhausted, complete(&.{ "-s", "endpoint" }, "", &none, &candidates).failure.code);
+    const failure = complete(&.{}, "wi", &scratch, &candidates).failure;
+    var bytes: [128]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    try G.writeDiagnostic(failure, &writer, .plain);
+    try std.testing.expectEqualStrings("error: caller-provided completion storage exhausted\n", writer.buffered());
+}

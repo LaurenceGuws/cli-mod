@@ -47,6 +47,20 @@ pub fn build(b: *std.Build) void {
         negative.expect_errors = .{ .contains = message };
         tests.dependOn(&negative.step);
     }
+    const shell_probe = b.addExecutable(.{
+        .name = "cli-mod-shell-probe",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/shell_probe.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "cli", .module = cli }},
+        }),
+    });
+    const shell_matrix = b.addSystemCommand(&.{"python3"});
+    shell_matrix.addFileArg(b.path("tests/shell_matrix.py"));
+    shell_matrix.addArtifactArg(shell_probe);
+    shell_matrix.setCwd(b.path("."));
+    b.step("shell-test", "Qualify exact invocation and completion transport in six installed shells").dependOn(&shell_matrix.step);
     b.default_step.dependOn(tests);
     const format = b.addFmt(.{
         .paths = &.{ b.path("build.zig"), b.path("build.zig.zon"), b.path("src"), b.path("tests") },

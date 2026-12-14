@@ -137,6 +137,7 @@ pub fn writeDiagnostic(
         .too_many_tokens => "too many arguments",
         .too_many_bytes => "argument byte budget exceeded",
         .storage_exhausted => "caller-provided binding storage exhausted",
+        .candidate_storage_exhausted => "caller-provided completion storage exhausted",
         .unknown_command => "unknown command",
         .unknown_option => "unknown option",
         .duplicate_option => "duplicate option",
@@ -159,7 +160,7 @@ pub fn writeDiagnostic(
     if (failure.index) |index| try w.print(" (argv[{d}])", .{index});
     try w.writeByte('\n');
     switch (failure.code) {
-        .too_many_tokens, .too_many_bytes, .storage_exhausted => {},
+        .too_many_tokens, .too_many_bytes, .storage_exhausted, .candidate_storage_exhausted => {},
         else => {
             try w.writeAll("  See: ");
             try path(G, failure.scope, w, style);

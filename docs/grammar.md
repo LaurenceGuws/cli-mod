@@ -118,10 +118,47 @@ help hint; capacity failures do not suggest help as a remedy. Products choose
 the stream, status and whether to use these human diagnostics at all. Machine
 output and error schemas remain product-owned.
 
+## Partial parsing and completion
+
+Completion consumes the already-completed argv tokens and a separate unfinished
+token, which may be empty. Both count toward the same limits as ordinary
+parsing. The command scope, consumed option identities and positional values
+come from the very same scanner used by full parsing. Only the final pending
+option value and missing final required inputs are treated as incomplete rather
+than errors. Other invalid completed tokens retain the original syntax failure.
+
+Static candidates are ordered by declaration: child names and aliases, visible
+unconsumed options, then applicable help/version and literal-delimiter tokens.
+They match the unfinished token by exact, case-sensitive prefix and fit within
+the remaining byte budget. The caller supplies a candidate slice; insufficient
+capacity returns candidate_storage_exhausted, with no published partial result.
+A completed help or version request has no more suggestions. The help prefix
+form offers only child names and aliases. After a forwarding delimiter, the
+result exposes the exact completed forwarded tail instead of interpreting it.
+
+A value request identifies its original immutable option or argument
+declaration, prefix, optional equals attachment, literal status and remaining
+value byte budget. The application decides where to obtain values and how to
+rank or filter them, including fuzzy matches. The accepts method validates
+the replacement's syntax, byte budget and absence of NUL; it rejects values
+that would be consumed as a different option, child, or root help request.
+writeReplacement validates before writing the attachment and value, propagates
+writer errors, and never flushes. This is syntax validation, not semantic
+approval or shell escaping. A raw completion token is data, not shell code.
+
+Both completion output slices borrow caller storage and immutable declarations;
+value prefixes and the forwarded tail borrow original input. Reusing scratch
+invalidates previous results. No product action, callback, filesystem or shell
+operation occurs in the library. The caller owns any dynamic completion I/O and
+its bounds, as well as shell-specific transport and safe insertion.
+
+The synthetic external consumer uses JSON lines solely for its transport test.
+No production shell wire format or native completer is selected yet.
+
 ## Deliberately deferred
 
 Repeated options, general option conflicts and dependencies, default values,
 enum/path-specific syntax, additional optional positional shapes, explicit
-version aliases, completion, introspection, edit-distance suggestions and
-general terminal presentation are future work. Do not advertise these as implemented or
+version aliases, native shell adapters, introspection, edit-distance suggestions
+and general terminal presentation are future work. Do not advertise these as implemented or
 introduce a parallel declaration language for them.

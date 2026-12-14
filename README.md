@@ -17,8 +17,9 @@ or malformed declarations. Parsing does not allocate or perform I/O.
 
 Contextual help and human diagnostics write directly to a caller-owned writer.
 They share the parser's declarations and canonical scope, with optional ANSI
-styling and an automatic color policy for a selected stream. Completion,
-introspection and general-purpose terminal presentation are not implemented yet.
+styling and an automatic color policy for a selected stream. The shared partial parser now provides static completion candidates and typed
+dynamic-value requests. Native shell adapters, introspection and general-purpose
+terminal presentation are not implemented yet.
 See [grammar contract](docs/grammar.md) for exact semantics and
 [decision log](decisionlog.md) for the project's direction.
 
@@ -81,6 +82,28 @@ required values, positional cardinality and forwarding hints from the grammar.
 Diagnostics report the exact syntax code's meaning and canonical help path;
 they do not echo raw argv values. The application retains its machine-readable
 errors and output contracts.
+
+## Completion
+
+Pass completed tokens (without the executable) and the unfinished token to
+`G.complete(&root, argv, prefix, binding_storage, candidate_storage, limits)`.
+The result is a completion context or a syntax failure, never an executable
+invocation. The same scanner admits complete and partial commands. Static
+suggestions use the declared command tree, aliases and visible unused options;
+each candidate writes its exact replacement token with `writeValue`.
+
+When a value is expected, the context includes a `ValueRequest` that identifies
+its option or positional declaration, prefix and any attached option spelling.
+The application can supply current dynamic candidates, use `accepts` to check
+their syntax and `writeReplacement` to render an exact replacement token.
+Ranking, filesystem access, product discovery and shell quoting are outside
+the parser. Neither full nor partial parsing performs I/O or allocates.
+
+The optional `zig build shell-test` step runs a non-installed synthetic
+executable through Bash, Fish, Zsh, PowerShell, POSIX sh and Nushell using
+Python 3 as the test driver. It qualifies exact argument and fixture-result
+transport, not native interactive completion registration. No shell profile
+or installed executable is changed.
 
 ## Development
 

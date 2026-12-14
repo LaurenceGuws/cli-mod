@@ -44,3 +44,19 @@ move their description onto a continuation line; paragraph reflow and Unicode
 display-column measurement are deferred. Syntax diagnostics avoid raw argv
 and preserve exact failure identity and scope. Existing product schemas stay
 outside the library.
+
+## D0005 | 2026-12-14 | Shared partial scan
+
+Completion and full admission share one token scanner. Incomplete terminal
+values and absent final requirements become completion contexts, not executable
+invocations. Static candidates borrow declarations and caller storage; typed
+dynamic requests identify the value position without acquiring a provider,
+running a product operation or reading the filesystem. Exact replacement tokens
+are separate from shell escaping and result framing.
+
+Bash, Fish, Zsh, PowerShell, POSIX sh and Nushell are available for qualification
+on Home. The optional synthetic fixture checks actual external invocation and
+result transport with each shell, including empty strings, Unicode, quotes,
+spaces and metacharacters. Native shell registration and interactive insertion
+remain separate gates. POSIX sh has no standardized programmable completion
+interface. No shell or product config is modified.

@@ -1,6 +1,7 @@
 //! A product-declared CLI grammar with bounded, side-effect-free argument admission.
 const std = @import("std");
 const presentation = @import("presentation.zig");
+const completion = @import("completion.zig");
 
 /// Explicit rendering style; plain output emits no ANSI styling.
 pub const Style = presentation.Style;
@@ -54,6 +55,7 @@ pub const Code = enum {
     too_many_tokens,
     too_many_bytes,
     storage_exhausted,
+    candidate_storage_exhausted,
     unknown_command,
     unknown_option,
     duplicate_option,
@@ -66,9 +68,15 @@ pub const Code = enum {
     unexpected_delimiter,
 };
 
+/// The immutable declaration associated with an admitted or unfinished value.
+pub const Source = union(enum) { option: *const Option, argument: *const Argument };
+
+/// A static completion candidate, written as one replacement token.
+pub const Candidate = completion.Candidate;
+
 /// One caller-owned scratch entry, borrowing the declaration and argv.
 pub const Binding = struct {
-    source: union(enum) { option: *const Option, argument: *const Argument },
+    source: Source,
     value: Value,
 };
 
@@ -153,6 +161,77 @@ pub fn Grammar(comptime Action: type) type {
             failure: Failure,
         };
 
+        /// A value-completion request, borrowing the unfinished token and declaration.
+        /// The application may query its own bounded dynamic source; no callbacks run here.
+        pub const ValueRequest = struct {
+            source: Source,
+            prefix: []const u8,
+            attachment: []const u8 = "",
+            literal: bool = false,
+            avoid_children: bool = false,
+            avoid_help: bool = false,
+            max_bytes: usize,
+
+            /// Check that a candidate can occupy this value position. Matching and
+            /// ranking are product policy; this validates syntax, not prefix similarity.
+            pub fn accepts(self: ValueRequest, scope: Scope, value: []const u8) bool {
+                const kind = switch (self.source) {
+                    .option => |spec| spec.kind,
+                    .argument => |spec| spec.kind,
+                };
+                if (value.len > self.max_bytes or std.mem.indexOfScalar(u8, value, 0) != null) return false;
+                if (convert(kind, value) == null) return false;
+                if (!self.literal and self.attachment.len == 0 and value.len > 1 and
+                    value[0] == '-' and !(kind == .signed and isDecimal(value, true))) return false;
+                if (self.avoid_children and findChild(scope.current(), value) != null) return false;
+                if (self.avoid_help and eq(value, "help")) return false;
+                return true;
+            }
+
+            /// Write one syntax-valid dynamic replacement token, including any attached
+            /// option spelling. Invalid candidates leave the writer untouched.
+            pub fn writeReplacement(
+                self: ValueRequest,
+                scope: Scope,
+                value: []const u8,
+                writer: *std.Io.Writer,
+            ) (error{InvalidCandidate} || std.Io.Writer.Error)!void {
+                if (!self.accepts(scope, value)) return error.InvalidCandidate;
+                try writer.writeAll(self.attachment);
+                try writer.writeAll(value);
+            }
+        };
+
+        /// Successful completion analysis. Slices borrow argv and caller scratch.
+        /// No action has been selected for execution, even for a complete command.
+        pub const Completion = struct {
+            scope: Scope,
+            bindings: []const Binding = &.{},
+            candidates: []const Candidate = &.{},
+            value: ?ValueRequest = null,
+            forwarded: ?[]const []const u8 = null,
+        };
+
+        /// Completion never publishes an executable invocation.
+        pub const CompletionResult = union(enum) { suggestions: Completion, failure: Failure };
+
+        const ScanState = struct {
+            scope: Scope,
+            bindings: []const Binding,
+            positional_count: usize = 0,
+            literal: bool = false,
+            forwarded: ?[]const []const u8 = null,
+            pending: ?*const Option = null,
+            help_path: bool = false,
+            remaining_bytes: usize,
+        };
+        const ScanResult = union(enum) {
+            state: ScanState,
+            help: Scope,
+            version: Scope,
+            failure: Failure,
+        };
+
         /// Parse argv excluding argv[0]. Scratch may be modified on failure; only an
         /// invoke result publishes bindings. Reusing scratch invalidates that result.
         pub fn parse(
@@ -161,39 +240,192 @@ pub fn Grammar(comptime Action: type) type {
             scratch: []Binding,
             limits: Limits,
         ) Result {
+            const state = switch (scan(root, argv, scratch, limits, null)) {
+                .state => |value| value,
+                .help => |scope| return .{ .help = scope },
+                .version => return .version,
+                .failure => |failure| return .{ .failure = failure },
+            };
+            const scope = state.scope;
+            const positional_count = state.positional_count;
+            const command = scope.current();
+            const action = command.action orelse return .{ .help = scope };
+            var required: usize = 0;
+            for (command.arguments) |spec| {
+                if (spec.min > positional_count - required) {
+                    return .{ .failure = fail(scope, .missing_argument, null, spec.name) };
+                }
+                required += spec.min;
+            }
+            for (scope.path(), 0..) |node, depth| {
+                for (node.options) |*spec| {
+                    if (!spec.required or (depth + 1 != scope.len and !spec.inherited)) continue;
+                    if (!optionSeen(state.bindings, spec)) {
+                        return .{ .failure = fail(scope, .missing_option, null, spec.name) };
+                    }
+                }
+            }
+            return .{ .invoke = .{
+                .action = action,
+                .scope = scope,
+                .bindings = state.bindings,
+                .forwarded = state.forwarded orelse &.{},
+            } };
+        }
+
+        /// Inspect completed tokens and one unfinished token, excluding argv[0].
+        /// Both storage slices are caller-owned; exhaustion returns no suggestions.
+        /// The unfinished token counts toward the same admission limits as argv.
+        pub fn complete(
+            comptime root: *const Command,
+            argv: []const []const u8,
+            prefix: []const u8,
+            scratch: []Binding,
+            candidates: []Candidate,
+            limits: Limits,
+        ) CompletionResult {
+            const state = switch (scan(root, argv, scratch, limits, prefix)) {
+                .state => |value| value,
+                .help, .version => |scope| return .{ .suggestions = .{ .scope = scope } },
+                .failure => |failure| return .{ .failure = failure },
+            };
+            var result: Completion = .{ .scope = state.scope, .bindings = state.bindings };
+            if (state.forwarded) |tail| {
+                result.forwarded = tail;
+                return .{ .suggestions = result };
+            }
+            if (state.pending) |option| {
+                result.value = .{ .source = .{ .option = option }, .prefix = prefix, .max_bytes = state.remaining_bytes };
+                return .{ .suggestions = result };
+            }
+            if (!state.literal and !state.help_path and
+                std.mem.startsWith(u8, prefix, "-"))
+            {
+                if (std.mem.indexOfScalar(u8, prefix, '=')) |offset| {
+                    if (findOption(&state.scope, prefix[0..offset])) |option| {
+                        if (option.kind != .flag and !optionSeen(state.bindings, option)) {
+                            result.value = .{
+                                .source = .{ .option = option },
+                                .prefix = prefix[offset + 1 ..],
+                                .attachment = prefix[0 .. offset + 1],
+                                .max_bytes = state.remaining_bytes - (offset + 1),
+                            };
+                        }
+                    }
+                    return .{ .suggestions = result };
+                }
+            }
+            var collect: completion.Collector = .{
+                .storage = candidates,
+                .prefix = prefix,
+                .max_bytes = state.remaining_bytes,
+            };
+            if (!state.literal) {
+                if (state.positional_count == 0) {
+                    for (state.scope.current().children) |child| {
+                        collect.add(.{ .spelling = .{ .word = child.name }, .description = child.description });
+                        for (child.aliases) |alias| {
+                            collect.add(.{ .spelling = .{ .word = alias }, .description = child.description });
+                        }
+                    }
+                }
+                if (!state.help_path) {
+                    for (state.scope.path(), 0..) |node, depth| {
+                        for (node.options) |*option| {
+                            if (depth + 1 != state.scope.len and !option.inherited) continue;
+                            if (optionSeen(state.bindings, option)) continue;
+                            collect.add(.{ .spelling = .{ .long = option.name }, .description = option.description });
+                            if (option.short) |short| {
+                                collect.add(.{ .spelling = .{ .short = short }, .description = option.description });
+                            }
+                        }
+                    }
+                    collect.add(.{ .spelling = .{ .long = "help" }, .description = "Show this help" });
+                    collect.add(.{ .spelling = .{ .short = 'h' }, .description = "Show this help" });
+                    if (argv.len == 0) {
+                        collect.add(.{ .spelling = .{ .word = "help" }, .description = "Show command help" });
+                        collect.add(.{ .spelling = .{ .long = "version" }, .description = "Show the version" });
+                        collect.add(.{ .spelling = .{ .short = 'V' }, .description = "Show the version" });
+                    }
+                    if (state.scope.current().action != null and
+                        (state.scope.current().forward or positionalAt(state.scope.current(), state.positional_count) != null))
+                    {
+                        collect.add(.{ .spelling = .{ .word = "--" }, .description = "End option parsing" });
+                    }
+                }
+            }
+            if (collect.overflow) return .{ .failure = fail(state.scope, .candidate_storage_exhausted, null, null) };
+            result.candidates = candidates[0..collect.used];
+            if (!state.help_path and state.scope.current().action != null) {
+                if (positionalAt(state.scope.current(), state.positional_count)) |argument| {
+                    // A partial minus is useful for signed coordinates and literal text.
+                    if (state.literal or prefix.len == 0 or prefix[0] != '-' or
+                        (prefix.len == 1) or (argument.kind == .signed and isDecimal(prefix, true)))
+                    {
+                        result.value = .{
+                            .source = .{ .argument = argument },
+                            .prefix = prefix,
+                            .literal = state.literal,
+                            .avoid_children = !state.literal and state.positional_count == 0,
+                            .avoid_help = !state.literal and argv.len == 0,
+                            .max_bytes = state.remaining_bytes,
+                        };
+                    }
+                }
+            }
+            return .{ .suggestions = result };
+        }
+
+        fn scan(
+            comptime root: *const Command,
+            argv: []const []const u8,
+            scratch: []Binding,
+            limits: Limits,
+            prefix: ?[]const u8,
+        ) ScanResult {
             comptime validate(root);
             var scope: Scope = .{};
             scope.nodes[0] = root;
             scope.len = 1;
-            if (argv.len > limits.tokens) return fail(scope, .too_many_tokens, null, null);
+            if (argv.len > limits.tokens or (prefix != null and argv.len == limits.tokens)) return .{ .failure = fail(scope, .too_many_tokens, null, null) };
             var remaining = limits.bytes;
             for (argv, 0..) |word, index| {
-                if (word.len > remaining) return fail(scope, .too_many_bytes, index, null);
+                if (word.len > remaining) return .{ .failure = fail(scope, .too_many_bytes, index, null) };
                 remaining -= word.len;
             }
+            if (prefix) |word| {
+                if (word.len > remaining) return .{ .failure = fail(scope, .too_many_bytes, argv.len, null) };
+            }
             if (argv.len == 1 and (eq(argv[0], "--version") or eq(argv[0], "-V"))) {
-                return .version;
+                return .{ .version = scope };
             }
             if (argv.len != 0 and eq(argv[0], "help")) {
                 for (argv[1..], 1..) |word, index| {
                     const child = findChild(scope.current(), word) orelse
-                        return fail(scope, .unknown_command, index, null);
+                        return .{ .failure = fail(scope, .unknown_command, index, null) };
                     scope.nodes[scope.len] = child;
                     scope.len += 1;
                 }
+                if (prefix != null) return .{ .state = .{
+                    .scope = scope,
+                    .bindings = scratch[0..0],
+                    .help_path = true,
+                    .remaining_bytes = remaining,
+                } };
                 return .{ .help = scope };
             }
             var at: usize = 0;
             var used: usize = 0;
             var positional_count: usize = 0;
             var literal = false;
-            var forwarded: []const []const u8 = &.{};
+            var forwarded: ?[]const []const u8 = null;
+            var pending: ?*const Option = null;
             while (at < argv.len) : (at += 1) {
                 const word = argv[at];
                 const command = scope.current();
                 if (!literal and eq(word, "--")) {
                     if (command.action == null) {
-                        return fail(scope, .unexpected_delimiter, at, null);
+                        return .{ .failure = fail(scope, .unexpected_delimiter, at, null) };
                     }
                     if (command.forward) {
                         forwarded = argv[at + 1 ..];
@@ -204,7 +436,7 @@ pub fn Grammar(comptime Action: type) type {
                 }
                 if (!literal and (eq(word, "-h") or eq(word, "--help"))) {
                     if (at + 1 != argv.len) {
-                        return fail(scope, .unexpected_argument, at + 1, null);
+                        return .{ .failure = fail(scope, .unexpected_argument, at + 1, null) };
                     }
                     return .{ .help = scope };
                 }
@@ -217,35 +449,36 @@ pub fn Grammar(comptime Action: type) type {
                     const equals = std.mem.indexOfScalar(u8, word, '=');
                     const spelling = word[0 .. equals orelse word.len];
                     const spec = findOption(&scope, spelling) orelse
-                        return fail(scope, .unknown_option, at, null);
-                    for (scratch[0..used]) |binding| switch (binding.source) {
-                        .option => |previous| if (previous == spec) {
-                            return fail(scope, .duplicate_option, at, spec.name);
-                        },
-                        .argument => {},
-                    };
+                        return .{ .failure = fail(scope, .unknown_option, at, null) };
+                    if (optionSeen(scratch[0..used], spec)) {
+                        return .{ .failure = fail(scope, .duplicate_option, at, spec.name) };
+                    }
                     const option_index = at;
                     const value: Value = if (spec.kind == .flag) blk: {
-                        if (equals != null) return fail(scope, .unexpected_value, at, spec.name);
+                        if (equals != null) return .{ .failure = fail(scope, .unexpected_value, at, spec.name) };
                         break :blk .{ .flag = {} };
                     } else blk: {
                         const text = if (equals) |offset| word[offset + 1 ..] else next: {
                             if (at + 1 == argv.len) {
-                                return fail(scope, .missing_value, at, spec.name);
+                                if (prefix != null) {
+                                    pending = spec;
+                                    break;
+                                }
+                                return .{ .failure = fail(scope, .missing_value, at, spec.name) };
                             }
                             const candidate = argv[at + 1];
                             if (candidate.len > 1 and candidate[0] == '-' and
                                 !(spec.kind == .signed and isDecimal(candidate, true)))
                             {
-                                return fail(scope, .missing_value, at, spec.name);
+                                return .{ .failure = fail(scope, .missing_value, at, spec.name) };
                             }
                             at += 1;
                             break :next candidate;
                         };
                         break :blk convert(spec.kind, text) orelse
-                            return fail(scope, .invalid_value, at, spec.name);
+                            return .{ .failure = fail(scope, .invalid_value, at, spec.name) };
                     };
-                    if (used == scratch.len) return fail(scope, .storage_exhausted, option_index, null);
+                    if (used == scratch.len) return .{ .failure = fail(scope, .storage_exhausted, option_index, null) };
                     scratch[used] = .{ .source = .{ .option = spec }, .value = value };
                     used += 1;
                     continue;
@@ -257,39 +490,32 @@ pub fn Grammar(comptime Action: type) type {
                         continue;
                     }
                 }
-                if (command.action == null) return fail(scope, .unknown_command, at, null);
-                const spec = positional orelse return fail(scope, .unexpected_argument, at, null);
+                if (command.action == null) return .{ .failure = fail(scope, .unknown_command, at, null) };
+                const spec = positional orelse return .{ .failure = fail(scope, .unexpected_argument, at, null) };
                 const value = convert(spec.kind, word) orelse
-                    return fail(scope, .invalid_value, at, spec.name);
-                if (used == scratch.len) return fail(scope, .storage_exhausted, at, null);
+                    return .{ .failure = fail(scope, .invalid_value, at, spec.name) };
+                if (used == scratch.len) return .{ .failure = fail(scope, .storage_exhausted, at, null) };
                 scratch[used] = .{ .source = .{ .argument = spec }, .value = value };
                 used += 1;
                 positional_count += 1;
             }
-            const command = scope.current();
-            const action = command.action orelse return .{ .help = scope };
-            var required: usize = 0;
-            for (command.arguments) |spec| {
-                if (spec.min > positional_count - required) {
-                    return fail(scope, .missing_argument, null, spec.name);
-                }
-                required += spec.min;
-            }
-            for (scope.path(), 0..) |node, depth| {
-                for (node.options) |*spec| {
-                    if (!spec.required or (depth + 1 != scope.len and !spec.inherited)) continue;
-                    for (scratch[0..used]) |binding| switch (binding.source) {
-                        .option => |seen| if (seen == spec) break,
-                        .argument => {},
-                    } else return fail(scope, .missing_option, null, spec.name);
-                }
-            }
-            return .{ .invoke = .{
-                .action = action,
+            return .{ .state = .{
                 .scope = scope,
                 .bindings = scratch[0..used],
+                .positional_count = positional_count,
+                .literal = literal,
                 .forwarded = forwarded,
+                .pending = pending,
+                .remaining_bytes = remaining,
             } };
+        }
+
+        fn optionSeen(bindings: []const Binding, spec: *const Option) bool {
+            for (bindings) |binding| switch (binding.source) {
+                .option => |previous| if (previous == spec) return true,
+                .argument => {},
+            };
+            return false;
         }
 
         /// Write help for a parser-resolved scope without allocating or flushing.
@@ -382,13 +608,13 @@ pub fn Grammar(comptime Action: type) type {
             }
         }
 
-        fn fail(scope: Scope, code: Code, index: ?usize, subject: ?[]const u8) Result {
-            return .{ .failure = .{
+        fn fail(scope: Scope, code: Code, index: ?usize, subject: ?[]const u8) Failure {
+            return .{
                 .scope = scope,
                 .code = code,
                 .index = index,
                 .subject = subject,
-            } };
+            };
         }
 
         fn commandMatches(command: *const Command, word: []const u8) bool {
