@@ -30,3 +30,17 @@ The initial parser checkpoint is accepted for continued development. The public
 package uses the proposed MIT license, consistent with the existing independent
 Zig tools. The initial branch is main. Further behavior is qualified in separate
 source changes; consumer integration remains separate.
+
+## D0004 | 2026-12-14 | Contextual writer-based presentation
+
+Help and human diagnostics borrow the consumer's writer and use the canonical
+parser scope. No output routing, allocation, environment discovery or exit
+policy in the renderers. Optional file-style selection examines only a
+caller-selected stream and environment map, never changing its mode.
+
+Descriptions and examples are single-line UTF-8; aligned syntax labels are
+graphic ASCII. Control bytes are rejected in declarations. Overlong labels
+move their description onto a continuation line; paragraph reflow and Unicode
+display-column measurement are deferred. Syntax diagnostics avoid raw argv
+and preserve exact failure identity and scope. Existing product schemas stay
+outside the library.

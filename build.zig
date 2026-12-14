@@ -26,6 +26,10 @@ pub fn build(b: *std.Build) void {
         "only the final CLI positional may be optional or repeated",
         "invalid or reserved CLI short option",
         "CLI command depth exceeds eight",
+        "invalid CLI command description",
+        "invalid CLI positional declaration",
+        "invalid CLI option value label",
+        "invalid CLI example",
     };
     for (invalid_cases, 0..) |message, index| {
         const scenario = b.addOptions();

@@ -1,5 +1,15 @@
 //! A product-declared CLI grammar with bounded, side-effect-free argument admission.
 const std = @import("std");
+const presentation = @import("presentation.zig");
+
+/// Explicit rendering style; plain output emits no ANSI styling.
+pub const Style = presentation.Style;
+
+/// Select a style from caller-supplied terminal and environment facts.
+pub const autoStyle = presentation.autoStyle;
+
+/// Inspect only the caller-selected stream and environment; never enable terminal modes.
+pub const fileStyle = presentation.fileStyle;
 
 /// Built-in value syntax. Product-specific meaning stays with the caller.
 pub const Kind = enum { flag, text, signed, unsigned };
@@ -18,6 +28,8 @@ pub const Option = struct {
     short: ?u8 = null,
     description: []const u8,
     kind: Kind = .flag,
+    /// Display-only label for a valued option; defaults to its kind.
+    value_name: ?[]const u8 = null,
     required: bool = false,
     inherited: bool = false,
 };
@@ -75,6 +87,7 @@ pub fn Grammar(comptime Action: type) type {
             options: []const Option = &.{},
             arguments: []const Argument = &.{},
             forward: bool = false,
+            examples: []const []const u8 = &.{},
         };
 
         /// Canonical resolved path, including the program root.
@@ -279,6 +292,22 @@ pub fn Grammar(comptime Action: type) type {
             } };
         }
 
+        /// Write help for a parser-resolved scope without allocating or flushing.
+        /// The caller owns the writer and selects plain or ANSI presentation.
+        pub fn writeHelp(scope: Scope, output: *std.Io.Writer, style: Style) std.Io.Writer.Error!void {
+            return presentation.writeHelp(@This(), scope, output, style);
+        }
+
+        /// Write a parser failure and contextual help hint without echoing argv.
+        /// The caller owns flushing, stream selection and exit status.
+        pub fn writeDiagnostic(
+            failure: Failure,
+            output: *std.Io.Writer,
+            style: Style,
+        ) std.Io.Writer.Error!void {
+            return presentation.writeDiagnostic(@This(), failure, output, style);
+        }
+
         /// Validate immutable declarations at compile time, independently of parsing.
         pub fn validate(comptime root: *const Command) void {
             @setEvalBranchQuota(200_000);
@@ -288,7 +317,10 @@ pub fn Grammar(comptime Action: type) type {
         fn validateNode(comptime node: *const Command, comptime parents: []const *const Command) void {
             if (parents.len >= 8) @compileError("CLI command depth exceeds eight");
             if (!validName(node.name)) @compileError("invalid CLI command name");
-            if (node.description.len == 0) @compileError("CLI command requires a description");
+            if (!validPresentationText(node.description)) @compileError("invalid CLI command description");
+            for (node.examples) |example| {
+                if (!validPresentationText(example)) @compileError("invalid CLI example");
+            }
             if (node.action == null and node.children.len == 0) @compileError("empty CLI command");
             if (node.action == null and (node.arguments.len != 0 or node.forward)) {
                 @compileError("non-executable CLI group cannot accept arguments");
@@ -300,8 +332,13 @@ pub fn Grammar(comptime Action: type) type {
                 }
             }
             for (node.options, 0..) |spec, i| {
-                if (!validName(spec.name) or spec.description.len == 0) {
+                if (!validName(spec.name) or !validPresentationText(spec.description)) {
                     @compileError("invalid CLI option declaration");
+                }
+                if (spec.value_name) |label| {
+                    if (spec.kind == .flag or !validLabel(label)) {
+                        @compileError("invalid CLI option value label");
+                    }
                 }
                 if (spec.short) |short| {
                     if (!std.ascii.isAlphabetic(short) or short == 'h' or short == 'V') {
@@ -323,7 +360,7 @@ pub fn Grammar(comptime Action: type) type {
                 }
             }
             for (node.arguments, 0..) |spec, i| {
-                if (spec.name.len == 0 or spec.description.len == 0 or spec.kind == .flag or
+                if (!validLabel(spec.name) or !validPresentationText(spec.description) or spec.kind == .flag or
                     spec.max == 0 or spec.min > spec.max)
                 {
                     @compileError("invalid CLI positional declaration");
@@ -400,6 +437,24 @@ fn validName(name: []const u8) bool {
     if (eq(name, "help") or eq(name, "version")) return false;
     for (name) |byte| {
         if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_') return false;
+    }
+    return true;
+}
+
+fn validLabel(label: []const u8) bool {
+    if (label.len == 0) return false;
+    for (label) |byte| {
+        if (byte < 33 or byte > 126 or std.mem.indexOfScalar(u8, "[]<>|", byte) != null) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn validPresentationText(text: []const u8) bool {
+    if (text.len == 0 or !std.unicode.utf8ValidateSlice(text)) return false;
+    for (text) |byte| {
+        if (byte < 32 or byte == 127) return false;
     }
     return true;
 }

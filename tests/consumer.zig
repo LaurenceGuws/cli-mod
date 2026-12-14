@@ -9,17 +9,17 @@ const root: G.Command = .{
     .description = "Desktop control",
     .action = .picker,
     .arguments = &.{.{ .name = "APP", .description = "Application name", .min = 0, .max = 4 }},
-    .options = &.{.{ .name = "socket", .short = 's', .description = "Endpoint", .kind = .text, .inherited = true }},
+    .options = &.{.{ .name = "socket", .short = 's', .description = "Endpoint", .kind = .text, .value_name = "PATH", .inherited = true }},
     .children = &.{
         .{ .name = "apps", .description = "Open an application", .action = .app, .arguments = &.{
             .{ .name = "APP", .description = "Application name", .max = 4 },
         } },
         .{ .name = "window", .aliases = &.{"win"}, .description = "Window commands", .children = &.{
             .{ .name = "status", .description = "Inspect windows", .action = .status },
-            .{ .name = "focus", .description = "Focus a window", .action = .focus, .arguments = &.{
+            .{ .name = "focus", .aliases = &.{"f"}, .description = "Focus a window", .action = .focus, .examples = &.{"desk window focus 42 --agent operator"}, .arguments = &.{
                 .{ .name = "ID", .description = "Window ID", .kind = .unsigned },
             }, .options = &.{
-                .{ .name = "agent", .short = 'a', .description = "Agent name", .kind = .text, .required = true },
+                .{ .name = "agent", .short = 'a', .description = "Agent name", .kind = .text, .value_name = "NAME", .required = true },
                 .{ .name = "warp", .description = "Warp pointer" },
                 .{ .name = "x", .description = "Signed coordinate", .kind = .signed },
             } },
@@ -208,3 +208,263 @@ test "a wide command tree compiles and resolves its final leaf" {
     try std.testing.expectEqual(Action.status, result.invoke.action);
     try std.testing.expectEqualStrings("command63", result.invoke.scope.current().name);
 }
+
+test "automatic color policy uses explicit facts and rejects real nonterminal files" {
+    const expect = std.testing.expectEqual;
+    try expect(cli.Style.plain, cli.autoStyle(false, null, "xterm-256color"));
+    try expect(cli.Style.plain, cli.autoStyle(true, "1", "xterm-256color"));
+    try expect(cli.Style.plain, cli.autoStyle(true, null, null));
+    try expect(cli.Style.plain, cli.autoStyle(true, null, ""));
+    try expect(cli.Style.plain, cli.autoStyle(true, null, "dumb"));
+    try expect(cli.Style.ansi, cli.autoStyle(true, null, "xterm-256color"));
+    try expect(cli.Style.ansi, cli.autoStyle(true, "", "xterm-256color"));
+
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "output", .{});
+    defer file.close(io);
+    var environ = std.process.Environ.Map.init(std.testing.allocator);
+    defer environ.deinit();
+    try environ.put("TERM", "xterm-256color");
+    try expect(cli.Style.plain, try cli.fileStyle(file, io, &environ));
+}
+
+test "canonical leaf help is byte exact and uses inherited and required declarations" {
+    var scratch: [0]cli.Binding = .{};
+    const scope = parse(&.{ "help", "win", "f" }, &scratch).help;
+    var bytes: [4096]u8 = undefined;
+    var out = std.Io.Writer.fixed(&bytes);
+    try G.writeHelp(scope, &out, .plain);
+    try std.testing.expectEqualStrings(leaf_help, out.buffered());
+
+    var second: [4096]u8 = undefined;
+    out = .fixed(&second);
+    try G.writeHelp(parse(&.{ "window", "focus", "--help" }, &scratch).help, &out, .plain);
+    try std.testing.expectEqualStrings(leaf_help, out.buffered());
+}
+
+test "root and group help distinguish direct actions from subcommands" {
+    var scratch: [0]cli.Binding = .{};
+    var bytes: [4096]u8 = undefined;
+    var out = std.Io.Writer.fixed(&bytes);
+    try G.writeHelp(parse(&.{"--help"}, &scratch).help, &out, .plain);
+    try std.testing.expectEqualStrings(root_help, out.buffered());
+
+    out = .fixed(&bytes);
+    try G.writeHelp(parse(&.{"win"}, &scratch).help, &out, .plain);
+    try std.testing.expectEqualStrings(group_help, out.buffered());
+
+    out = .fixed(&bytes);
+    try G.writeHelp(parse(&.{ "launch", "--help" }, &scratch).help, &out, .plain);
+    try std.testing.expectEqualStrings(launch_help, out.buffered());
+}
+
+test "long labels wrap their description and Unicode prose remains intact" {
+    const long: G.Command = .{
+        .name = "demo",
+        .description = "Résumé",
+        .action = .status,
+        .arguments = &.{.{ .name = "OPTIONAL", .description = "Optional value", .min = 0 }},
+        .options = &.{.{
+            .name = "an-extraordinarily-long-option-name",
+            .description = "説明",
+            .kind = .unsigned,
+        }},
+    };
+    var scratch: [0]cli.Binding = .{};
+    const scope = G.parse(&long, &.{"--help"}, &scratch, .{}).help;
+    var bytes: [1024]u8 = undefined;
+    var out = std.Io.Writer.fixed(&bytes);
+    try G.writeHelp(scope, &out, .plain);
+    try std.testing.expectEqualStrings(long_help, out.buffered());
+}
+
+test "ANSI styling preserves exact plain content and label alignment" {
+    var scratch: [0]cli.Binding = .{};
+    var colored: [4096]u8 = undefined;
+    var out = std.Io.Writer.fixed(&colored);
+    try G.writeHelp(parse(&.{ "help", "window", "focus" }, &scratch).help, &out, .ansi);
+    const text = out.buffered();
+    try std.testing.expect(std.mem.indexOf(u8, text, "\x1b[1mUsage:\x1b[0m") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\x1b[36mdesk window focus\x1b[0m") != null);
+    var stripped: [4096]u8 = undefined;
+    const len = try removeStyle(text, &stripped);
+    try std.testing.expectEqualStrings(leaf_help, stripped[0..len]);
+}
+
+fn removeStyle(text: []const u8, output: []u8) !usize {
+    const codes = [_][]const u8{ "\x1b[0m", "\x1b[1m", "\x1b[36m", "\x1b[1;31m" };
+    var at: usize = 0;
+    var used: usize = 0;
+    while (at < text.len) {
+        if (text[at] == 0x1b) {
+            for (codes) |code| {
+                if (std.mem.startsWith(u8, text[at..], code)) {
+                    at += code.len;
+                    break;
+                }
+            } else return error.UnexpectedStyle;
+        } else {
+            if (used == output.len) return error.OutputTooSmall;
+            output[used] = text[at];
+            used += 1;
+            at += 1;
+        }
+    }
+    return used;
+}
+
+test "diagnostics use canonical scope and never echo untrusted argv bytes" {
+    const cases = [_]struct { argv: []const []const u8, expected: []const u8 }{
+        .{ .argv = &.{ "win", "f", "--agent" }, .expected = "error: missing value for option --agent (argv[2])\n  See: desk window focus --help\n" },
+        .{ .argv = &.{ "win", "f", "--x=private-secret" }, .expected = "error: invalid value for x (argv[2])\n  See: desk window focus --help\n" },
+        .{ .argv = &.{ "win", "f", "--\x1b[2Jprivate-secret" }, .expected = "error: unknown option (argv[2])\n  See: desk window focus --help\n" },
+        .{ .argv = &.{ "win", "f", "42" }, .expected = "error: missing required option --agent\n  See: desk window focus --help\n" },
+        .{ .argv = &.{ "win", "f" }, .expected = "error: missing required argument ID\n  See: desk window focus --help\n" },
+        .{ .argv = &.{ "win", "private-secret" }, .expected = "error: unknown command (argv[1])\n  See: desk window --help\n" },
+        .{ .argv = &.{ "win", "f", "--warp", "--warp" }, .expected = "error: duplicate option --warp (argv[3])\n  See: desk window focus --help\n" },
+        .{ .argv = &.{ "win", "f", "--warp=private-secret" }, .expected = "error: unexpected value for option --warp (argv[2])\n  See: desk window focus --help\n" },
+        .{ .argv = &.{ "win", "--" }, .expected = "error: unexpected delimiter (argv[1])\n  See: desk window --help\n" },
+        .{ .argv = &.{ "win", "status", "private-secret" }, .expected = "error: unexpected argument (argv[2])\n  See: desk window status --help\n" },
+    };
+    var scratch: [8]cli.Binding = undefined;
+    for (cases) |case| {
+        const failure = parse(case.argv, &scratch).failure;
+        var bytes: [512]u8 = undefined;
+        var out = std.Io.Writer.fixed(&bytes);
+        try G.writeDiagnostic(failure, &out, .plain);
+        try std.testing.expectEqualStrings(case.expected, out.buffered());
+        out = .fixed(&bytes);
+        try G.writeDiagnostic(failure, &out, .ansi);
+        var stripped: [512]u8 = undefined;
+        const len = try removeStyle(out.buffered(), &stripped);
+        try std.testing.expectEqualStrings(case.expected, stripped[0..len]);
+    }
+}
+
+test "capacity diagnostics are honest and writer failures propagate" {
+    var scratch: [0]cli.Binding = .{};
+    const cases = [_]struct { result: G.Result, expected: []const u8 }{
+        .{ .result = G.parse(&root, &.{"window"}, &scratch, .{ .tokens = 0 }), .expected = "error: too many arguments\n" },
+        .{ .result = G.parse(&root, &.{"window"}, &scratch, .{ .bytes = 0 }), .expected = "error: argument byte budget exceeded (argv[0])\n" },
+        .{ .result = parse(&.{"value"}, &scratch), .expected = "error: caller-provided binding storage exhausted (argv[0])\n" },
+    };
+    for (cases) |case| {
+        var bytes: [256]u8 = undefined;
+        var out = std.Io.Writer.fixed(&bytes);
+        try G.writeDiagnostic(case.result.failure, &out, .plain);
+        try std.testing.expectEqualStrings(case.expected, out.buffered());
+    }
+    const scope = parse(&.{"--help"}, &scratch).help;
+    var failing: std.Io.Writer = .failing;
+    try std.testing.expectError(error.WriteFailed, G.writeHelp(scope, &failing, .plain));
+    try std.testing.expectError(error.WriteFailed, G.writeDiagnostic(cases[0].result.failure, &failing, .ansi));
+    var tiny: [3]u8 = undefined;
+    var out = std.Io.Writer.fixed(&tiny);
+    try std.testing.expectError(error.WriteFailed, G.writeHelp(scope, &out, .plain));
+}
+
+const leaf_help =
+    \\Focus a window
+    \\Aliases: f
+    \\
+    \\Usage:
+    \\  desk window focus --agent NAME [OPTIONS] ID
+    \\
+    \\Arguments:
+    \\  ID                        Window ID; unsigned integer
+    \\
+    \\Options:
+    \\  -s, --socket PATH         Endpoint; inherited
+    \\  -a, --agent NAME          Agent name; required
+    \\  --warp                    Warp pointer
+    \\  --x INT                   Signed coordinate
+    \\  -h, --help                Show this help
+    \\
+    \\Examples:
+    \\  desk window focus 42 --agent operator
+    \\
+    \\Use -- before literal positional arguments that begin with a dash.
+    \\
+;
+
+const root_help =
+    \\Desktop control
+    \\
+    \\Usage:
+    \\  desk [OPTIONS] [APP...]
+    \\  desk [OPTIONS] <COMMAND>
+    \\
+    \\Commands:
+    \\  apps                      Open an application
+    \\  window, win               Window commands
+    \\  capture                   Capture a region
+    \\  launch                    Forward exact application arguments
+    \\
+    \\Arguments:
+    \\  APP                       Application name; 0 to 4 values
+    \\
+    \\Options:
+    \\  -s, --socket PATH         Endpoint
+    \\  -h, --help                Show this help
+    \\  -V, --version             Show the version
+    \\
+    \\Use desk help COMMAND for command-specific help.
+    \\
+    \\Use -- before literal positional arguments that begin with a dash.
+    \\Use -- to bypass subcommand matching.
+    \\
+;
+
+const group_help =
+    \\Window commands
+    \\Aliases: win
+    \\
+    \\Usage:
+    \\  desk window [OPTIONS] <COMMAND>
+    \\
+    \\Commands:
+    \\  status                    Inspect windows
+    \\  focus, f                  Focus a window
+    \\
+    \\Options:
+    \\  -s, --socket PATH         Endpoint; inherited
+    \\  -h, --help                Show this help
+    \\
+    \\Use desk help window COMMAND for command-specific help.
+    \\
+;
+
+const launch_help =
+    \\Forward exact application arguments
+    \\
+    \\Usage:
+    \\  desk launch [OPTIONS] [-- ARGV...]
+    \\
+    \\Options:
+    \\  -s, --socket PATH         Endpoint; inherited
+    \\  -h, --help                Show this help
+    \\
+    \\Arguments after -- are forwarded unchanged.
+    \\
+;
+
+const long_help =
+    \\Résumé
+    \\
+    \\Usage:
+    \\  demo [OPTIONS] [OPTIONAL]
+    \\
+    \\Arguments:
+    \\  OPTIONAL                  Optional value; optional
+    \\
+    \\Options:
+    \\  --an-extraordinarily-long-option-name UINT
+    \\                            説明
+    \\  -h, --help                Show this help
+    \\  -V, --version             Show the version
+    \\
+    \\Use -- before literal positional arguments that begin with a dash.
+    \\
+;

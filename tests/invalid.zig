@@ -42,6 +42,20 @@ const root: G.Command = switch (scenario) {
         .options = &.{.{ .name = "other", .description = "Other", .short = 'h' }},
     },
     4 => chain(9),
+    5 => .{ .name = "app", .description = "Control\x1b[31m", .action = .run },
+    6 => .{
+        .name = "app",
+        .description = "Application",
+        .action = .run,
+        .arguments = &.{.{ .name = "bad label", .description = "Label" }},
+    },
+    7 => .{
+        .name = "app",
+        .description = "Application",
+        .action = .run,
+        .options = &.{.{ .name = "flag", .description = "Flag", .value_name = "VALUE" }},
+    },
+    8 => .{ .name = "app", .description = "Application", .action = .run, .examples = &.{"app\nother"} },
     else => @compileError("unknown negative test scenario"),
 };
 

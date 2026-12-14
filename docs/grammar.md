@@ -57,8 +57,8 @@ requiring missing positionals or options. Earlier invalid syntax is still an
 error. A literal or forwarded help token is data, not a help request.
 
 Parsing a group with no action and no child also selects scoped help.
-A help/version result does not execute a command. Rendering is not yet part
-of this implementation.
+A help/version result does not execute a command. Help rendering consumes the
+resolved scope; the caller supplies version text.
 
 ## Lifetime, bounds and failures
 
@@ -80,10 +80,48 @@ arguments/options and the total-token limit need not have an index.
 The parser does not copy arbitrary offending argument contents into failures.
 The caller may inspect the original argv and decide what can safely be shown.
 
+## Help and diagnostics
+
+The command descriptions, option descriptions and optional command examples
+are nonempty single-line UTF-8 without ASCII control bytes or DEL. Positional
+labels and optional valued-option value_name labels are nonempty graphic
+ASCII without brackets, angle brackets or vertical bars. A flag cannot
+declare a value label. These restrictions make grammar labels suitable for
+plain or ANSI rendering and are checked at compile time.
+
+Help is generated from a parser-resolved scope. It uses canonical names,
+lists aliases and visible inherited options, includes required options in
+usage and distinguishes direct executable groups from subcommand selection.
+Positionals show their declared type and cardinality; an optional forwarding
+tail and literal delimiter behavior are described where applicable. A valued
+option's display label defaults to TEXT, INT or UINT; changing that label
+does not change its accepted syntax. Examples are consumer-authored text,
+not independently parsed or executed.
+
+Both help and diagnostics borrow a std.Io.Writer and allocate nothing.
+The writer is not flushed, closed or retried by the library. Write failure
+may leave a partial document. Styling is explicit. The automatic style
+helper takes terminal facts; the file helper examines only the supplied
+file and environment map. Neither changes terminal modes. Nonterminal
+streams, unsupported ANSI, nonempty NO_COLOR and missing/empty/dumb TERM
+produce plain style. Applications may request explicit ANSI independently.
+
+Help aligns graphic-ASCII labels in a fixed description column, moving
+overlong labels to a separate line. UTF-8 descriptions remain intact.
+Terminal-width-dependent paragraph wrapping and Unicode display-column
+measurement are not implemented.
+
+Diagnostics use the structured parse code, known declaration label, canonical
+scope and zero-based input index (argv without its executable). They never
+read or echo arbitrary argument values. Syntax failures receive a scoped
+help hint; capacity failures do not suggest help as a remedy. Products choose
+the stream, status and whether to use these human diagnostics at all. Machine
+output and error schemas remain product-owned.
+
 ## Deliberately deferred
 
 Repeated options, general option conflicts and dependencies, default values,
 enum/path-specific syntax, additional optional positional shapes, explicit
-version aliases, generated help, completion, human diagnostics and terminal
-presentation are future work. Do not advertise these as implemented or
+version aliases, completion, introspection, edit-distance suggestions and
+general terminal presentation are future work. Do not advertise these as implemented or
 introduce a parallel declaration language for them.
