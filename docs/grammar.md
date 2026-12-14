@@ -357,6 +357,36 @@ invalidates previous results. No product action, callback, filesystem or shell
 operation occurs in the library. The caller owns any dynamic completion I/O and
 its bounds, as well as shell-specific transport and safe insertion.
 
+## Path discovery
+
+The optional `cli.paths.collect(io, cwd, prefix, matches, storage, options)`
+provider is independent of grammar admission. The caller selects it only
+for appropriate dynamic value requests and filters the returned paths
+through that request's accepts method before writing completion records.
+
+It lists one parent directory selected by the last slash in the prefix
+(or the supplied current-directory handle). It preserves the typed slash
+prefix, including absolute paths and repeated slashes, rather than
+normalizing it or expanding home/environment syntax. It does not recurse,
+read file contents, invoke a shell, load configuration or cache results.
+Regular files may be filtered by an exact byte suffix; directories carry
+a trailing slash. Hidden entries require an explicitly dot-prefixed
+basename unless include_hidden is enabled. Symlink entries are omitted
+unless follow_symlinks is enabled, in which case metadata is resolved;
+the explicitly named parent is opened normally. This is discovery, not
+a filesystem confinement or authorization boundary. Unknown file types
+are checked using metadata, and non-file/non-directory entries omitted.
+Malformed UTF-8 and wire-incompatible control characters are not emitted.
+
+The caller supplies immutable prefix bytes, mutable match slots and byte
+storage, which must not alias. Results borrow that byte storage and are
+sorted by exact UTF-8 bytes. At most max_entries (default 16,384) entries
+are examined; exceeding entry, match or storage capacity returns an error
+without publishing a result slice. Missing or non-directory parents
+return an empty slice. Other I/O errors propagate. The caller chooses
+response limits, cancellation and atomic output publication. No allocation
+or hidden I/O is added to the parser itself.
+
 ## Shell completion transport
 
 The optional shell API defines v1 as a consumer-owned offline endpoint named

@@ -6,6 +6,9 @@ const completion = @import("completion.zig");
 /// Optional versioned shell completion transport and registration writers.
 pub const shell = @import("shell.zig");
 
+/// Optional caller-driven bounded path completion discovery.
+pub const paths = @import("paths.zig");
+
 /// Optional machine-readable grammar discovery contract.
 pub const introspection = @import("introspection.zig");
 

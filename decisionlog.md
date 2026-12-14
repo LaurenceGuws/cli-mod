@@ -225,3 +225,14 @@ help and completion. Discovery v1 exposes additive optional fields for
 nondefault policies and actual root version spellings. Existing default
 schema snapshots remain byte-exact. No product-specific actions enter
 the library.
+
+## D0015 | 2026-12-14 | Bounded reusable path completion discovery
+
+The first consumer must complete its real path arguments, not merely
+enumerate static flags. Keep filesystem access outside the grammar and
+share a caller-driven directory listing primitive. Preserve literal
+prefix spelling, qualify files and directories by product-selected
+policy, sort deterministically, and use explicit caller storage and
+entry bounds. Do not read file contents or introduce a filesystem index,
+shell evaluator or hidden recursive discovery. The product owns which
+value requests use the provider and the final wire response budget.

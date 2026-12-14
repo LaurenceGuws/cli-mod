@@ -153,6 +153,14 @@ constructs invocations from its JSON, without a mirrored command list.
 
 ## Completion
 
+The optional `cli.paths.collect` provider lists one explicitly selected
+directory into caller-owned candidate and byte buffers. It preserves the
+typed Unix path prefix, supplies sorted literal file and directory paths,
+and allows the product to select a file suffix, hidden-entry and symlink
+policy. The parser remains I/O-free; the consumer invokes discovery only
+for an admitted dynamic value request. See [path discovery](docs/grammar.md#path-discovery).
+
+
 Pass completed tokens (without the executable) and the unfinished token to
 `G.complete(&root, argv, prefix, binding_storage, candidate_storage, limits)`.
 The result is a completion context or a syntax failure, never an executable

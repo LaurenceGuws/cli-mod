@@ -13,7 +13,7 @@ pub fn build(b: *std.Build) void {
     const tests = b.step("test", "Run module and consumer tests");
     const library_tests = b.addTest(.{ .root_module = cli });
     tests.dependOn(&b.addRunArtifact(library_tests).step);
-    for ([_][]const u8{ "tests/consumer.zig", "tests/grammar_features.zig", "tests/introspection.zig", "tests/terminal.zig" }) |source| {
+    for ([_][]const u8{ "tests/consumer.zig", "tests/grammar_features.zig", "tests/introspection.zig", "tests/terminal.zig", "tests/paths.zig" }) |source| {
         const consumer = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(source),
             .target = target,
