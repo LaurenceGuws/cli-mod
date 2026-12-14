@@ -60,3 +60,19 @@ result transport with each shell, including empty strings, Unicode, quotes,
 spaces and metacharacters. Native shell registration and interactive insertion
 remain separate gates. POSIX sh has no standardized programmable completion
 interface. No shell or product config is modified.
+
+## D0006 | 2026-12-14 | Completion wire v1 and native Bash adapter
+
+Choose a bounded, control-free UTF-8 value/description TSV response with a
+consumer-owned offline endpoint. The library supplies a writer, not discovery
+or shell execution. Shell adapters convert literal tokens into their native
+insertion syntax; they do not implement a second product grammar. Bash uses
+explicit literal escaping and noquote rather than fullquote, which the PTY
+probes found could allow substitution in inserted candidates.
+
+The initial Bash adapter admits only literal simple end-of-line commands.
+Unsupported shell syntax or an uncertain replacement boundary is a refusal.
+Readline word-break settings remain unchanged. A bounded read plus provider
+exit status and full framing validation prevent partial response publication.
+Real PTY insertion and refusal tests cover this boundary. No profile or
+consumer is migrated.

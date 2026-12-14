@@ -152,13 +152,54 @@ invalidates previous results. No product action, callback, filesystem or shell
 operation occurs in the library. The caller owns any dynamic completion I/O and
 its bounds, as well as shell-specific transport and safe insertion.
 
-The synthetic external consumer uses JSON lines solely for its transport test.
-No production shell wire format or native completer is selected yet.
+## Shell completion transport
+
+The optional shell API defines v1 as a consumer-owned offline endpoint named
+`__cli_complete_v1`. The remaining argv consists of completed tokens followed
+by exactly one unfinished token (possibly empty). Intercept the endpoint
+before normal command admission and do not execute product operations.
+The consumer controls discovery, deadlines, exit status and flushing.
+
+A successful response contains zero or more UTF-8 records, each comprising a
+nonempty full replacement token, TAB, a possibly empty description, and LF.
+Fields prohibit C0 controls, DEL, C1 controls and Unicode line separators.
+The limit is 256 records and 65,536 encoded bytes including framing.
+`shell.Records` borrows its writer; invalid fields and exceeded limits are
+rejected before writing another record. Writer errors may leave partial output;
+a failed endpoint must not publish partial suggestions. Static and dynamic
+tokens use the same framing. The values are raw data, not shell-escaped text.
+The earlier synthetic six-shell invocation test still uses its own JSON fixture.
+
+`shell.writeBash` generates an explicitly sourced registration for one literal
+executable name: ASCII alphanumeric initial character, then alphanumeric,
+hyphen, underscore or dot. The product must select an executable name rather
+than a shell builtin. No installation or profile editing occurs.
+
+The Bash adapter uses one shared versioned registration function. It reads
+Readline's command line and replacement fragment without evaluating either,
+leaves COMP_WORDBREAKS unchanged, and uses the shared endpoint rather than
+duplicating product grammar. Its lexer supports literal simple commands,
+single and double quotes, escaped characters and the equals/colon word breaks
+when the replacement boundary can be proven. Input is bounded to 8,192
+characters and 256 completed words including the executable. Only an
+end-of-line cursor is admitted. Unquoted expansions, globs, compound
+commands, redirections, incomplete escapes and ambiguous replacement fragments
+produce no candidates. No fallback completion is registered.
+
+The adapter reads at most one byte beyond the response budget and discards
+failed, oversized, NUL-containing or malformed framing responses rather than
+publishing a prefix. Record count is checked before COMPREPLY is assigned.
+The writer enforces UTF-8 and field restrictions at the provider. Bash applies
+contextual literal insertion escaping itself with Readline's noquote mode;
+the already-retained token prefix is not duplicated. This is not a general
+Bash parser or evaluator. Native insertion is qualified in a private PTY
+with history expansion enabled and a synthetic executable observing argv.
+Other native shell adapters remain separate qualification gates.
 
 ## Deliberately deferred
 
 Repeated options, general option conflicts and dependencies, default values,
 enum/path-specific syntax, additional optional positional shapes, explicit
-version aliases, native shell adapters, introspection, edit-distance suggestions
-and general terminal presentation are future work. Do not advertise these as implemented or
+version aliases, other native shell adapters, introspection, edit-distance
+suggestions and general terminal presentation are future work. Do not advertise these as implemented or
 introduce a parallel declaration language for them.

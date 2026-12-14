@@ -9,12 +9,51 @@ const Item = struct { value: []const u8, description: []const u8 };
 /// Emits only fixture JSON, never executes the parsed product action.
 pub fn main(init: std.process.Init) !void {
     const argv = try init.minimal.args.toSlice(init.arena.allocator());
-    if (argv.len < 3) return error.InvalidFixtureInvocation;
+    if (argv.len < 2) return error.InvalidFixtureInvocation;
     var buffer: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writer(init.io, &buffer);
     const writer = &stdout.interface;
     var bindings: [32]cli.Binding = undefined;
-    if (std.mem.eql(u8, argv[1], "complete")) {
+    if (std.mem.eql(u8, argv[1], "bash-script")) {
+        try cli.shell.writeBash("cli-mod-shell-probe", writer);
+    } else if (std.mem.eql(u8, argv[1], "complete") or std.mem.eql(u8, argv[1], cli.shell.endpoint)) {
+        if (argv.len < 3) return error.InvalidFixtureInvocation;
+        const native = std.mem.eql(u8, argv[1], cli.shell.endpoint);
+        const prefix = argv[argv.len - 1];
+        // Deliberately malformed synthetic endpoint responses exercise refusal.
+        if (native and std.mem.eql(u8, prefix, "Testfail")) {
+            try writer.writeAll("Testfail-candidate\tfirst\n");
+            try writer.flush();
+            return error.SyntheticProviderFailed;
+        }
+        if (native and std.mem.eql(u8, prefix, "Testmalformed")) {
+            try writer.writeAll("Testmalformed-candidate\tfirst\nmalformed\n");
+            try writer.flush();
+            return;
+        }
+        if (native and std.mem.eql(u8, prefix, "Testpartial")) {
+            try writer.writeAll("Testpartial-candidate\tfirst");
+            try writer.flush();
+            return;
+        }
+        if (native and std.mem.eql(u8, prefix, "Testnul")) {
+            try writer.writeAll("Testnul-candidate\tfirst\n\x00");
+            try writer.flush();
+            return;
+        }
+        if (native and std.mem.eql(u8, prefix, "Testlarge")) {
+            try writer.writeAll("Testlarge-candidate\tfirst\n");
+            const block: [1024]u8 = @splat('a');
+            for (0..65) |_| try writer.writeAll(&block);
+            try writer.flush();
+            return;
+        }
+        if (native and std.mem.eql(u8, prefix, "Testcount")) {
+            for (0..257) |_| try writer.writeAll("Testcount-candidate\tfirst\n");
+            try writer.flush();
+            return;
+        }
+        var records: cli.shell.Records = .{ .writer = writer };
         var candidates: [32]cli.Candidate = undefined;
         const analysis = G.complete(
             &fixture.root,
@@ -29,6 +68,10 @@ pub fn main(init: std.process.Init) !void {
             .suggestions => |value| value,
         };
         for (suggestions.candidates) |candidate| {
+            if (native) {
+                try records.writeStatic(candidate);
+                continue;
+            }
             var bytes: [1024]u8 = undefined;
             var token = std.Io.Writer.fixed(&bytes);
             try candidate.writeValue(&token);
@@ -37,7 +80,15 @@ pub fn main(init: std.process.Init) !void {
         if (suggestions.value) |request| {
             const values: []const []const u8 = switch (request.source) {
                 .argument => |arg| if (arg.kind == .text)
-                    &.{ "Alpha Editor", "Alpha's \"Editor\"", "Alpha $(printf inert)", "Alpha;*", "Alpha 日本語" }
+                    &.{
+                        "Alpha Editor",                 "Alpha's \"Editor\"",            "Alpha $(printf inert)", "Alpha;*",
+                        "Alpha 日本語",
+                        "Dollar $(printf SUBSTITUTED)", "Backtick `printf SUBSTITUTED`", "Bang!missing",          "Quote \"ending\"",
+                        "Single'ending'",               "Colon:value",                   "Equals=value",          "Slash \\path",
+                        "Hash #literal",                "Semi; printf SUBSTITUTED",      "Glob *literal?",
+                        "Unicode 日本語",
+                        "Space trailing ",
+                    }
                 else
                     &.{ "-42", "42" },
                 .option => |opt| if (std.mem.eql(u8, opt.name, "agent"))
@@ -47,6 +98,10 @@ pub fn main(init: std.process.Init) !void {
             };
             for (values) |value| {
                 if (!std.mem.startsWith(u8, value, request.prefix) or !request.accepts(suggestions.scope, value)) continue;
+                if (native) {
+                    try records.writeAttached(request.attachment, value, "Synthetic dynamic candidate");
+                    continue;
+                }
                 var bytes: [1024]u8 = undefined;
                 var token = std.Io.Writer.fixed(&bytes);
                 try request.writeReplacement(suggestions.scope, value, &token);
@@ -61,7 +116,12 @@ pub fn main(init: std.process.Init) !void {
         if (invocation.action != .launch) return error.InvalidFixtureInvocation;
         try std.json.Stringify.value(invocation.forwarded, .{}, writer);
         try writer.writeByte('\n');
-    } else return error.InvalidFixtureInvocation;
+    } else {
+        // Observes actual Readline-inserted argv; never executes a fixture action.
+        try writer.writeAll("CLI_MOD_ARGV:");
+        try std.json.Stringify.value(argv[1..], .{}, writer);
+        try writer.writeByte('\n');
+    }
     try writer.flush();
 }
 

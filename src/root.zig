@@ -3,6 +3,9 @@ const std = @import("std");
 const presentation = @import("presentation.zig");
 const completion = @import("completion.zig");
 
+/// Optional versioned shell completion transport and registration writers.
+pub const shell = @import("shell.zig");
+
 /// Explicit rendering style; plain output emits no ANSI styling.
 pub const Style = presentation.Style;
 

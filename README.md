@@ -17,9 +17,11 @@ or malformed declarations. Parsing does not allocate or perform I/O.
 
 Contextual help and human diagnostics write directly to a caller-owned writer.
 They share the parser's declarations and canonical scope, with optional ANSI
-styling and an automatic color policy for a selected stream. The shared partial parser now provides static completion candidates and typed
-dynamic-value requests. Native shell adapters, introspection and general-purpose
-terminal presentation are not implemented yet.
+styling and an automatic color policy for a selected stream. The shared partial
+parser provides static completion candidates and typed dynamic-value requests.
+A bounded completion transport and native Bash adapter are available. Other
+shell adapters, introspection and general-purpose terminal presentation remain
+future work.
 See [grammar contract](docs/grammar.md) for exact semantics and
 [decision log](decisionlog.md) for the project's direction.
 
@@ -98,6 +100,27 @@ The application can supply current dynamic candidates, use `accepts` to check
 their syntax and `writeReplacement` to render an exact replacement token.
 Ranking, filesystem access, product discovery and shell quoting are outside
 the parser. Neither full nor partial parsing performs I/O or allocates.
+
+### Bash completion
+
+The optional `cli.shell` API provides the shared v1 completion transport.
+Applications handle `cli.shell.endpoint` (`__cli_complete_v1`) before normal
+dispatch, passing completed tokens and the last prefix to the partial parser.
+Write candidates with `cli.shell.Records` and flush only through the selected
+output writer. The endpoint must be read-only and return success only for
+a complete response.
+
+Generate registration with `try cli.shell.writeBash("demo", writer)`, then
+source the generated Bash script explicitly. No shell startup file is edited.
+The adapter completes literal simple commands at the end of the line,
+including quotes, escaped spaces, attached option values and Unicode.
+It refuses expansion-dependent, compound or mid-line input rather than
+interpreting shell code. See [grammar contract](docs/grammar.md#shell-completion-transport)
+for framing, limits and consumer responsibilities.
+
+The optional `zig build bash-test` step drives real Readline in a private PTY
+and checks the resulting process argv, including hostile metacharacters.
+It requires Bash and Python 3 but no additional Python packages.
 
 The optional `zig build shell-test` step runs a non-installed synthetic
 executable through Bash, Fish, Zsh, PowerShell, POSIX sh and Nushell using

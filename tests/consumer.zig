@@ -621,3 +621,53 @@ test "completion capacity failures publish no partial list and respect replaceme
     try G.writeDiagnostic(failure, &writer, .plain);
     try std.testing.expectEqualStrings("error: caller-provided completion storage exhausted\n", writer.buffered());
 }
+
+test "shell record writer preserves raw tokens and rejects invalid framing" {
+    var bytes: [256]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    var records: cli.shell.Records = .{ .writer = &writer };
+    try records.writeStatic(.{ .spelling = .{ .long = "agent" }, .description = "Agent" });
+    try records.writeAttached("--agent=", "two words", "Dynamic");
+    try records.write("日本語;$(literal)", "");
+    const expected = "--agent\tAgent\n--agent=two words\tDynamic\n日本語;$(literal)\t\n";
+    try std.testing.expectEqualStrings(expected, writer.buffered());
+    try std.testing.expectEqual(expected.len, records.bytes);
+    try std.testing.expectEqual(@as(usize, 3), records.count);
+    for ([_][]const u8{ "", "a\x00b", "a\tb", "a\nb", "a\rb", "a\x7fb", "\xc2\x85", "\xe2\x80\xa8", "\xff" }) |invalid| {
+        try std.testing.expectError(error.InvalidRecord, records.write(invalid, "label"));
+    }
+    try std.testing.expectError(error.InvalidRecord, records.write("valid", "bad\tlabel"));
+    try std.testing.expectEqualStrings(expected, writer.buffered());
+    try std.testing.expectEqual(expected.len, records.bytes);
+    try std.testing.expectEqual(@as(usize, 3), records.count);
+}
+
+test "shell response limits are exact and refused before another record is written" {
+    var bytes: [cli.shell.max_bytes]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    var records: cli.shell.Records = .{ .writer = &writer };
+    const value: [cli.shell.max_bytes - 2]u8 = @splat('a');
+    try records.write(&value, "");
+    try std.testing.expectEqual(cli.shell.max_bytes, records.bytes);
+    try std.testing.expectError(error.ResponseLimit, records.write("x", ""));
+    try std.testing.expectEqual(cli.shell.max_bytes, writer.buffered().len);
+    try std.testing.expectEqual(@as(usize, 1), records.count);
+
+    writer = .fixed(&bytes);
+    records = .{ .writer = &writer };
+    for (0..cli.shell.max_records) |_| try records.write("x", "");
+    try std.testing.expectError(error.ResponseLimit, records.write("y", ""));
+    try std.testing.expectEqual(cli.shell.max_records, records.count);
+    try std.testing.expectEqual(cli.shell.max_records * 3, writer.buffered().len);
+}
+
+test "Bash registration accepts only literal executable names" {
+    var bytes: [8192]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    for ([_][]const u8{ "", "-unsafe", "some name", "cmd;echo", "cmd$(x)", "../cmd", "a/b", "a\nb" }) |invalid| {
+        try std.testing.expectError(error.InvalidProgram, cli.shell.writeBash(invalid, &writer));
+    }
+    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
+    try cli.shell.writeBash("my-cli.v1", &writer);
+    try std.testing.expect(std.mem.endsWith(u8, writer.buffered(), "complete -o noquote -o nosort -F _cli_mod_complete_v1 -- my-cli.v1\n"));
+}
