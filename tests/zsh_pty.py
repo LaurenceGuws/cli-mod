@@ -85,6 +85,8 @@ def main():
             raise AssertionError(f"registration unavailable: {registration!r}")
         cases = [
             ("capt", ["capture"]),
+            ("capture -42 --format pn", ["capture", "-42", "--format", "png"]),
+            ("capture -42 --format=pn", ["capture", "-42", "--format=png"]),
             ("win f --ag", ["win", "f", "--agent"]),
             ("-s 'socket path' win f --ag", ["-s", "socket path", "win", "f", "--agent"]),
             ('-s "slash\\q" win f --ag', ["-s", "slash\\q", "win", "f", "--agent"]),

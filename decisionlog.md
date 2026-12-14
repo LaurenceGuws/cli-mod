@@ -145,3 +145,27 @@ on provider I/O and exit waiting, attempting termination of a still-running
 provider on timeout. Qualify native queries and actual PSReadLine insertion
 on Linux; do not claim Windows or Legacy argument passing. No profile or
 consumer is migrated. POSIX sh remains transport-only.
+
+## D0011 | 2026-12-14 | Closed values, repetitions and explicit-presence relations
+
+Use consumer-declared immutable choice slices (including enum-derived
+names), typed constant defaults, positive occurrence bounds, and pairwise
+canonical-name conflict/require relations. Keep admitted Values borrowed
+and preserve the existing first-explicit option lookup. Effective defaults
+are explicit opt-in lookups; they consume no bindings and cannot masquerade
+as supplied options or satisfy presence relations.
+
+One declaration drives admission, human help and static completion.
+Completion does not request dynamic discovery for a closed value set.
+Attached choice tokens borrow the original option prefix and declared
+choice; both shell wire and writer emit the same exact token. Repetitions
+preserve argv order, and immediate conflicts and saturated options are
+filtered from available completions.
+
+Check declaration identity and direct contradictions at compile time.
+Requirements are final-invocation checks, conflicts are immediate admission
+checks. Do not turn this module into a semantic constraint solver or
+inject product policy, environment defaults or execution. Existing shell
+adapters and their documented boundaries remain unchanged. Synthetic
+feature fixtures exercise the API and actual native shell insertion.
+No product migration is implied.

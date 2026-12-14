@@ -28,6 +28,11 @@ pub const root: G.Command = .{
         } },
         .{ .name = "capture", .description = "Capture a region", .action = .capture, .arguments = &.{
             .{ .name = "X", .description = "Signed coordinate", .kind = .signed },
+        }, .options = &.{
+            .{ .name = "format", .description = "Image encoding", .kind = .text, .choices = &.{
+                .{ .value = "ppm", .description = "Portable pixmap" },
+                .{ .value = "png", .description = "Portable network graphics" },
+            }, .default_value = .{ .text = "ppm" } },
         } },
         .{ .name = "launch", .description = "Forward exact application arguments", .action = .launch, .forward = true },
     },

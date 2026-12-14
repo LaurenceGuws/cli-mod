@@ -82,6 +82,7 @@ pub fn writeHelp(
                 .signed => try w.writeAll("; signed integer"),
                 .unsigned => try w.writeAll("; unsigned integer"),
             }
+            try writeChoices(w, argument.choices);
             if (argument.min == 0 and argument.max == 1) {
                 try w.writeAll("; optional");
             } else if (argument.min != 1 or argument.max != 1) {
@@ -100,6 +101,21 @@ pub fn writeHelp(
     }
     try simpleRow(w, style, "-h, --help", "Show this help");
     if (scope.len == 1) try simpleRow(w, style, "-V, --version", "Show the version");
+
+    var has_relations = false;
+    for (scope.path()) |node| {
+        if (node.relations.len != 0 and !has_relations) {
+            try section(w, style, "Constraints:");
+            has_relations = true;
+        }
+        for (node.relations) |relation| {
+            try w.print("  --{s} {s} --{s}\n", .{
+                relation.option,
+                if (relation.kind == .conflicts) "conflicts with" else "requires",
+                relation.other,
+            });
+        }
+    }
 
     if (command.examples.len != 0) {
         try section(w, style, "Examples:");
@@ -141,6 +157,9 @@ pub fn writeDiagnostic(
         .unknown_command => "unknown command",
         .unknown_option => "unknown option",
         .duplicate_option => "duplicate option",
+        .too_many_occurrences => "too many occurrences of option",
+        .conflicting_options => "conflicting options",
+        .required_by_option => "option",
         .missing_value => "missing value for option",
         .unexpected_value => "unexpected value for option",
         .invalid_value => "invalid value for",
@@ -152,10 +171,13 @@ pub fn writeDiagnostic(
     try w.print(" {s}", .{message});
     if (failure.subject) |subject| {
         const prefix: []const u8 = switch (failure.code) {
-            .duplicate_option, .missing_value, .unexpected_value, .missing_option => "--",
+            .duplicate_option, .too_many_occurrences, .conflicting_options, .required_by_option, .missing_value, .unexpected_value, .missing_option => "--",
             else => "",
         };
         try w.print(" {s}{s}", .{ prefix, subject });
+    }
+    if (failure.related) |related| {
+        try w.print(" {s} --{s}", .{ if (failure.code == .conflicting_options) "and" else "requires", related });
     }
     if (failure.index) |index| try w.print(" (argv[{d}])", .{index});
     try w.writeByte('\n');
@@ -264,7 +286,28 @@ fn optionRow(w: *Writer, style: Style, option: cli.Option, inherited: bool) Erro
     }
     try endLabel(w, style, width);
     try w.writeAll(option.description);
+    try writeChoices(w, option.choices);
+    if (option.max_occurrences > 1) try w.print("; up to {d} occurrences", .{option.max_occurrences});
+    if (option.default_value) |value| {
+        try w.writeAll("; default: ");
+        std.debug.assert(value != .flag);
+        switch (value) {
+            .flag => {},
+            .text => |text| try std.json.Stringify.value(text, .{}, w),
+            .signed => |number| try w.print("{d}", .{number}),
+            .unsigned => |number| try w.print("{d}", .{number}),
+        }
+    }
     if (option.required) try w.writeAll("; required");
     if (inherited) try w.writeAll("; inherited");
     try w.writeByte('\n');
+}
+
+fn writeChoices(w: *Writer, choices: []const cli.Choice) Error!void {
+    if (choices.len == 0) return;
+    try w.writeAll("; choices: ");
+    for (choices, 0..) |choice, i| {
+        if (i != 0) try w.writeAll(", ");
+        try std.json.Stringify.value(choice.value, .{}, w);
+    }
 }

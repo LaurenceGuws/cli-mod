@@ -1,0 +1,224 @@
+//! Consumer-owned declarations for closed values, explicit defaults and presence relations.
+const std = @import("std");
+const cli = @import("cli");
+const G = cli.Grammar(enum { run, inspect, capture });
+const Profile = enum { linear, smooth };
+const root: G.Command = .{
+    .name = "demo",
+    .description = "Feature test grammar",
+    .options = &.{
+        .{ .name = "socket", .description = "Endpoint", .kind = .text, .inherited = true, .default_value = .{ .text = "/default" } },
+        .{ .name = "one", .description = "One", .inherited = true },
+        .{ .name = "two", .description = "Two", .inherited = true },
+        .{ .name = "tag", .short = 't', .description = "Label", .kind = .text, .max_occurrences = 3, .inherited = true },
+    },
+    .children = &.{
+        .{
+            .name = "run",
+            .description = "Run with options",
+            .action = .run,
+            .arguments = &.{.{ .name = "TARGET", .description = "Target", .choices = &.{
+                .{ .value = "monitor", .description = "Physical monitor" },
+                .{ .value = "workspace" },
+                .{ .value = "--literal" },
+            } }},
+            .options = &.{
+                .{ .name = "profile", .short = 'p', .description = "Drag profile", .kind = .text, .choices = cli.enumChoices(Profile), .default_value = .{ .text = "linear" } },
+                .{ .name = "duration", .description = "Duration", .kind = .unsigned, .default_value = .{ .unsigned = 300 } },
+                .{ .name = "x", .description = "X coordinate", .kind = .signed },
+                .{ .name = "y", .description = "Y coordinate", .kind = .signed, .default_value = .{ .signed = 0 } },
+                .{ .name = "file", .description = "Output file", .kind = .text },
+                .{ .name = "stdout", .description = "Binary output" },
+                .{ .name = "verbose", .short = 'v', .description = "Verbosity", .max_occurrences = 2 },
+            },
+            .relations = &.{
+                .{ .kind = .conflicts, .option = "file", .other = "stdout" },
+                .{ .kind = .conflicts, .option = "one", .other = "two" },
+                .{ .kind = .requires, .option = "x", .other = "y" },
+                .{ .kind = .requires, .option = "y", .other = "x" },
+            },
+        },
+        .{ .name = "inspect", .description = "Inspect", .action = .inspect },
+        .{
+            .name = "capture",
+            .description = "Capture",
+            .action = .capture,
+            .options = &.{.{ .name = "output", .description = "Output", .kind = .text, .required = true, .max_occurrences = 2 }},
+            .relations = &.{.{ .kind = .requires, .option = "output", .other = "socket" }},
+        },
+    },
+};
+
+fn parse(argv: []const []const u8, scratch: []cli.Binding) G.Result {
+    return G.parse(&root, argv, scratch, .{});
+}
+
+fn complete(argv: []const []const u8, prefix: []const u8, scratch: []cli.Binding, candidates: []cli.Candidate) G.CompletionResult {
+    return G.complete(&root, argv, prefix, scratch, candidates, .{});
+}
+
+fn expectCandidates(result: G.Completion, expected: []const []const u8) !void {
+    try std.testing.expectEqual(expected.len, result.candidates.len);
+    for (result.candidates, expected) |candidate, word| {
+        var bytes: [128]u8 = undefined;
+        var writer = std.Io.Writer.fixed(&bytes);
+        try candidate.writeValue(&writer);
+        try std.testing.expectEqualStrings(word, writer.buffered());
+        try std.testing.expectEqual(word.len, candidate.byteLen());
+    }
+}
+
+test "enum choices use immutable declarations and exact consumer enum tags" {
+    try std.testing.expectEqual(@as(usize, 2), cli.enumChoices(Profile).len);
+    try std.testing.expectEqualStrings("smooth", cli.enumChoices(Profile)[1].value);
+    var scratch: [8]cli.Binding = undefined;
+    const explicit = parse(&.{ "run", "monitor", "--profile=smooth" }, &scratch).invoke;
+    try std.testing.expectEqual(Profile.smooth, explicit.option("profile").?.asEnum(Profile).?);
+    try std.testing.expectEqualStrings("monitor", explicit.argument(0).?.text);
+    try std.testing.expect((cli.Value{ .unsigned = 0 }).asEnum(Profile) == null);
+    try std.testing.expect((cli.Value{ .text = "other" }).asEnum(Profile) == null);
+    for ([_][]const []const u8{
+        &.{ "run", "monitor", "--profile=SMOOTH" },
+        &.{ "run", "monitor", "-p", "bogus" },
+        &.{ "run", "other" },
+    }) |argv| {
+        try std.testing.expectEqual(cli.Code.invalid_value, parse(argv, &scratch).failure.code);
+    }
+    try std.testing.expectEqualStrings("--literal", parse(&.{ "run", "--", "--literal" }, &scratch).invoke.argument(0).?.text);
+}
+
+test "fallbacks consume no binding storage and never pretend to be explicit" {
+    var scratch: [1]cli.Binding = undefined;
+    const call = parse(&.{ "run", "monitor" }, &scratch).invoke;
+    try std.testing.expectEqual(@as(usize, 1), call.bindings.len);
+    try std.testing.expect(call.option("profile") == null);
+    try std.testing.expectEqual(@as(usize, 0), call.optionCount("profile"));
+    try std.testing.expectEqual(Profile.linear, call.effectiveOption("profile").?.asEnum(Profile).?);
+    try std.testing.expectEqual(@as(u64, 300), call.effectiveOption("duration").?.unsigned);
+    try std.testing.expectEqualStrings("/default", call.effectiveOption("socket").?.text);
+    try std.testing.expect(call.effectiveOption("unmapped") == null);
+    try std.testing.expect(call.effectiveOption("stdout") == null);
+    const inspect = parse(&.{"inspect"}, scratch[0..0]).invoke;
+    try std.testing.expect(inspect.effectiveOption("profile") == null);
+    try std.testing.expectEqualStrings("/default", inspect.effectiveOption("socket").?.text);
+    var explicit_scratch: [4]cli.Binding = undefined;
+    const explicit = parse(&.{ "--socket=/custom", "run", "workspace", "--profile=smooth", "--duration", "0" }, &explicit_scratch).invoke;
+    try std.testing.expectEqualStrings("/custom", explicit.effectiveOption("socket").?.text);
+    try std.testing.expectEqual(Profile.smooth, explicit.effectiveOption("profile").?.asEnum(Profile).?);
+    try std.testing.expectEqual(@as(u64, 0), explicit.effectiveOption("duration").?.unsigned);
+}
+
+test "bounded repetitions retain input order across aliases and inherited scopes" {
+    var scratch: [8]cli.Binding = undefined;
+    const call = parse(&.{ "-t", "first", "run", "monitor", "--tag=second", "-t", "third", "-v", "--verbose" }, &scratch).invoke;
+    try std.testing.expectEqual(@as(usize, 3), call.optionCount("tag"));
+    try std.testing.expectEqualStrings("first", call.option("tag").?.text);
+    try std.testing.expectEqualStrings("second", call.optionAt("tag", 1).?.text);
+    try std.testing.expectEqualStrings("third", call.optionAt("tag", 2).?.text);
+    try std.testing.expect(call.optionAt("tag", 3) == null);
+    try std.testing.expectEqual(@as(usize, 2), call.optionCount("verbose"));
+    try std.testing.expect(call.optionAt("verbose", 1).? == .flag);
+    const overflow = parse(&.{ "-t", "1", "inspect", "--tag=2", "-t", "3", "--tag=4" }, &scratch).failure;
+    try std.testing.expectEqual(cli.Code.too_many_occurrences, overflow.code);
+    try std.testing.expectEqual(@as(?usize, 6), overflow.index);
+    try std.testing.expectEqualStrings("tag", overflow.subject.?);
+    const duplicate = parse(&.{ "run", "monitor", "-p", "linear", "--profile=smooth" }, &scratch).failure;
+    try std.testing.expectEqual(cli.Code.duplicate_option, duplicate.code);
+    try std.testing.expectEqual(cli.Code.missing_option, parse(&.{"capture"}, &scratch).failure.code);
+    const required = parse(&.{ "capture", "--output", "a", "--socket=/custom" }, &scratch).invoke;
+    try std.testing.expectEqual(@as(usize, 1), required.optionCount("output"));
+}
+
+test "conflicts are symmetric and dependency checks require explicit presence" {
+    var scratch: [8]cli.Binding = undefined;
+    for ([_][]const []const u8{
+        &.{ "run", "monitor", "--file=output", "--stdout" },
+        &.{ "run", "monitor", "--stdout", "--file=output" },
+    }) |argv| {
+        const failure = parse(argv, &scratch).failure;
+        try std.testing.expectEqual(cli.Code.conflicting_options, failure.code);
+        try std.testing.expectEqualStrings("file", failure.subject.?);
+        try std.testing.expectEqualStrings("stdout", failure.related.?);
+        try std.testing.expectEqual(@as(?usize, 3), failure.index);
+    }
+    const early = parse(&.{ "--one", "--two", "run", "monitor" }, &scratch).failure;
+    try std.testing.expectEqual(cli.Code.conflicting_options, early.code);
+    try std.testing.expectEqual(@as(?usize, 2), early.index);
+    try std.testing.expect(parse(&.{ "--one", "--two", "inspect" }, &scratch) == .invoke);
+    const missing = parse(&.{ "run", "monitor", "--x=-5" }, &scratch).failure;
+    try std.testing.expectEqual(cli.Code.required_by_option, missing.code);
+    try std.testing.expectEqualStrings("x", missing.subject.?);
+    try std.testing.expectEqualStrings("y", missing.related.?);
+    try std.testing.expect(missing.index == null);
+    try std.testing.expectEqual(cli.Code.required_by_option, parse(&.{ "capture", "--output=a" }, &scratch).failure.code);
+    const paired = parse(&.{ "run", "--y=0", "monitor", "--x", "-5" }, &scratch).invoke;
+    try std.testing.expectEqual(@as(i64, -5), paired.option("x").?.signed);
+    try std.testing.expectEqual(@as(i64, 0), paired.option("y").?.signed);
+    try std.testing.expect(parse(&.{ "run", "--x=2", "--help" }, &scratch) == .help);
+    try std.testing.expectEqual(cli.Code.conflicting_options, parse(&.{ "run", "--stdout", "--file=out", "--help" }, &scratch).failure.code);
+}
+
+test "closed choice completions carry attached values and original descriptions" {
+    var scratch: [8]cli.Binding = undefined;
+    var candidates: [32]cli.Candidate = undefined;
+    const positional = complete(&.{"run"}, "m", &scratch, &candidates).suggestions;
+    try expectCandidates(positional, &.{"monitor"});
+    try std.testing.expectEqualStrings("Physical monitor", positional.candidates[0].description);
+    try std.testing.expect(positional.value == null);
+    const literal = complete(&.{ "run", "--" }, "--l", &scratch, &candidates).suggestions;
+    try expectCandidates(literal, &.{"--literal"});
+    const separate = complete(&.{ "run", "monitor", "--profile" }, "", &scratch, &candidates).suggestions;
+    try expectCandidates(separate, &.{ "linear", "smooth" });
+    try std.testing.expectEqualStrings("Drag profile", separate.candidates[1].description);
+    const attached = complete(&.{ "run", "monitor" }, "-p=s", &scratch, &candidates).suggestions;
+    try expectCandidates(attached, &.{"-p=smooth"});
+    try std.testing.expect(attached.value == null);
+    var buffer: [128]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buffer);
+    var records: cli.shell.Records = .{ .writer = &writer };
+    try records.writeStatic(attached.candidates[0]);
+    try std.testing.expectEqualStrings("-p=smooth\tDrag profile\n", writer.buffered());
+    try std.testing.expectEqual(cli.Code.candidate_storage_exhausted, complete(&.{ "run", "monitor", "-p" }, "", &scratch, candidates[0..1]).failure.code);
+    const bounded = G.complete(&root, &.{ "run", "monitor" }, "-p=s", &scratch, &candidates, .{ .bytes = 14 }).suggestions;
+    try expectCandidates(bounded, &.{});
+}
+
+test "completion omits saturated and conflicting options but permits missing dependencies" {
+    var scratch: [8]cli.Binding = undefined;
+    var candidates: [32]cli.Candidate = undefined;
+    try expectCandidates(complete(&.{ "run", "monitor", "--stdout" }, "--f", &scratch, &candidates).suggestions, &.{});
+    try std.testing.expect(complete(&.{ "run", "monitor", "--stdout" }, "--file=", &scratch, &candidates).suggestions.value == null);
+    try expectCandidates(complete(&.{ "--tag=1", "run", "monitor", "-t", "2" }, "--ta", &scratch, &candidates).suggestions, &.{"--tag"});
+    try expectCandidates(complete(&.{ "--tag=1", "run", "monitor", "-t", "2", "--tag=3" }, "--ta", &scratch, &candidates).suggestions, &.{});
+    try expectCandidates(complete(&.{ "run", "monitor", "--x=1" }, "--y", &scratch, &candidates).suggestions, &.{"--y"});
+    const refused = complete(&.{ "run", "--stdout", "--file=out" }, "", &scratch, &candidates).failure;
+    try std.testing.expectEqual(cli.Code.conflicting_options, refused.code);
+    try expectCandidates(complete(&.{ "--one", "--two" }, "r", &scratch, &candidates).suggestions, &.{});
+    try expectCandidates(complete(&.{ "--one", "--two" }, "i", &scratch, &candidates).suggestions, &.{"inspect"});
+    try std.testing.expectEqual(cli.Code.conflicting_options, complete(&.{ "--one", "--two", "run" }, "", &scratch, &candidates).failure.code);
+}
+
+test "help and diagnostic render the same choices defaults repetitions and constraints" {
+    var scratch: [8]cli.Binding = undefined;
+    var bytes: [4096]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    try G.writeHelp(parse(&.{ "help", "run" }, &scratch).help, &writer, .plain);
+    const help = writer.buffered();
+    for ([_][]const u8{
+        "choices: \"linear\", \"smooth\"; default: \"linear\"",
+        "default: 300",
+        "default: \"/default\"; inherited",
+        "up to 3 occurrences; inherited",
+        "choices: \"monitor\", \"workspace\", \"--literal\"",
+        "Constraints:\n  --file conflicts with --stdout",
+        "--x requires --y",
+    }) |expected| {
+        try std.testing.expect(std.mem.indexOf(u8, help, expected) != null);
+    }
+    writer = .fixed(&bytes);
+    try G.writeDiagnostic(parse(&.{ "run", "monitor", "--x=2" }, &scratch).failure, &writer, .plain);
+    try std.testing.expectEqualStrings("error: option --x requires --y\n  See: demo run --help\n", writer.buffered());
+    writer = .fixed(&bytes);
+    try G.writeDiagnostic(parse(&.{ "run", "--stdout", "--file=secret" }, &scratch).failure, &writer, .plain);
+    try std.testing.expectEqualStrings("error: conflicting options --file and --stdout (argv[2])\n  See: demo run --help\n", writer.buffered());
+}

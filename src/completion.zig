@@ -4,7 +4,13 @@ const std = @import("std");
 /// A static completion candidate. Its spelling is stored without allocation.
 /// The description borrows immutable grammar text; writeValue emits only the token.
 pub const Candidate = struct {
-    spelling: union(enum) { word: []const u8, long: []const u8, short: u8 },
+    spelling: union(enum) {
+        word: []const u8,
+        long: []const u8,
+        short: u8,
+        /// A borrowed option attachment plus a declared choice value.
+        attached: struct { prefix: []const u8, value: []const u8 },
+    },
     description: []const u8,
 
     /// Render exactly one replacement token to the caller's writer, without a newline.
@@ -13,6 +19,7 @@ pub const Candidate = struct {
             .word => |word| try writer.writeAll(word),
             .long => |word| try writer.print("--{s}", .{word}),
             .short => |short| try writer.print("-{c}", .{short}),
+            .attached => |part| try writer.print("{s}{s}", .{ part.prefix, part.value }),
         }
     }
 
@@ -22,6 +29,7 @@ pub const Candidate = struct {
             .word => |word| word.len,
             .long => |word| word.len + 2,
             .short => 2,
+            .attached => |part| part.prefix.len + part.value.len,
         };
     }
 
@@ -34,6 +42,10 @@ pub const Candidate = struct {
             else
                 std.mem.startsWith(u8, prefix, "--") and std.mem.startsWith(u8, word, prefix[2..]),
             .short => |short| std.mem.startsWith(u8, &.{ '-', short }, prefix),
+            .attached => |part| if (prefix.len <= part.prefix.len)
+                std.mem.startsWith(u8, part.prefix, prefix)
+            else
+                std.mem.startsWith(u8, prefix, part.prefix) and std.mem.startsWith(u8, part.value, prefix[part.prefix.len..]),
         };
     }
 };

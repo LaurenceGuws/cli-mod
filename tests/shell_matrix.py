@@ -64,7 +64,9 @@ cases = [
     (["complete", "apps", "Alpha's "], ["Alpha's \"Editor\""]),
     (["complete", "win", "f", "--agent=op"],
      ["--agent=operator one", "--agent=operator's \"desk\""]),
-    (["complete", "capture", "-"], ["--socket", "-s", "--help", "-h", "--", "-42"]),
+    (["complete", "capture", "-"], ["--socket", "-s", "--format", "--help", "-h", "--", "-42"]),
+    (["complete", "capture", "-42", "--format", "p"], ["ppm", "png"]),
+    (["complete", "capture", "-42", "--format=pn"], ["--format=png"]),
 ]
 for shell in shells:
     for args, expected in cases:

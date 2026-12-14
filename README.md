@@ -11,7 +11,9 @@ semantic validation, execution, output schemas and exit status policy.
 
 The initial parser supports nested commands and aliases, executable command
 groups, inherited options, flags, text and decimal integers, required options,
-bounded positional arguments, offline help/version selection, exact argv
+bounded positional arguments, closed text choices, enum-derived choices,
+constant option defaults, bounded repeated options, explicit option
+conflicts and dependencies, offline help/version selection, exact argv
 forwarding and structured syntax failures. Compile-time checks reject ambiguous
 or malformed declarations. Parsing does not allocate or perform I/O.
 
@@ -64,6 +66,43 @@ Pass argv without the executable name and a caller-owned binding slice.
 For example, `inspect 42 -v` yields action `.inspect`, an unsigned positional
 value of 42 and a present flag named `verbose`. The caller decides how to
 execute and present the result. Keep argv and scratch alive while using it.
+
+## Richer declarations
+
+Use a closed text choice set directly, or derive its spellings from a
+consumer-owned enum. The admitted value remains borrowed text; the
+consumer can project it into its own enum using `Value.asEnum`.
+
+```zig
+const Profile = enum { linear, smooth };
+const profile: cli.Option = .{
+    .name = "profile",
+    .description = "Drag movement profile",
+    .kind = .text,
+    .choices = cli.enumChoices(Profile),
+    .default_value = .{ .text = @tagName(Profile.linear) },
+};
+```
+
+An invocation's `option` and `optionAt` return explicit occurrences only.
+`optionCount` counts those occurrences; `effectiveOption` uses a declared
+fallback if the option was absent. Defaults take no binding storage and
+do not satisfy explicit-presence relations. Set `max_occurrences` to admit
+repetitions in input order.
+
+Declare pairwise syntax constraints in a command's `relations` slice, for
+example `.{ .kind = .conflicts, .option = "file", .other = "stdout" }`
+or `.{ .kind = .requires, .option = "x", .other = "y" }`.
+Conflicts are symmetric, requirements directed, and both refer to canonical
+option names visible in the declaring scope. Relations also apply to
+descendants. Missing dependencies are checked at final invocation; partial
+completion still offers available dependency options. Domain semantics
+remain the consumer's responsibility.
+
+Closed choices supply static completion candidates without querying a
+dynamic provider. Help exposes the choices, defaults, repeat bounds and
+relations. Completion suppresses saturated options and candidates that
+would immediately violate a declared conflict.
 
 ## Help and diagnostics
 

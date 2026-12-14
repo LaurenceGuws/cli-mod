@@ -13,13 +13,15 @@ pub fn build(b: *std.Build) void {
     const tests = b.step("test", "Run module and consumer tests");
     const library_tests = b.addTest(.{ .root_module = cli });
     tests.dependOn(&b.addRunArtifact(library_tests).step);
-    const consumer = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("tests/consumer.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "cli", .module = cli }},
-    }) });
-    tests.dependOn(&b.addRunArtifact(consumer).step);
+    for ([_][]const u8{ "tests/consumer.zig", "tests/grammar_features.zig" }) |source| {
+        const consumer = b.addTest(.{ .root_module = b.createModule(.{
+            .root_source_file = b.path(source),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "cli", .module = cli }},
+        }) });
+        tests.dependOn(&b.addRunArtifact(consumer).step);
+    }
     const invalid_cases = [_][]const u8{
         "ambiguous CLI alias",
         "CLI option shadows an inherited option",
@@ -30,6 +32,22 @@ pub fn build(b: *std.Build) void {
         "invalid CLI positional declaration",
         "invalid CLI option value label",
         "invalid CLI example",
+        "CLI choices require text syntax",
+        "duplicate CLI choice",
+        "invalid CLI choice",
+        "CLI option occurrence limit must be positive",
+        "invalid CLI option default",
+        "invalid CLI option default",
+        "invalid CLI option default",
+        "invalid CLI option default",
+        "invalid CLI option default",
+        "invalid CLI option relation",
+        "invalid CLI option relation",
+        "duplicate CLI option relation",
+        "contradictory CLI option relation",
+        "required CLI options cannot conflict",
+        "duplicate CLI option relation",
+        "CLI enum choices require at least one named tag",
     };
     for (invalid_cases, 0..) |message, index| {
         const scenario = b.addOptions();

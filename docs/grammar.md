@@ -20,7 +20,8 @@ All options on nodes with children must be inherited. Inherited options can
 appear before, between or after command components and remain valid in the
 selected descendant. Options on leaves are local to that leaf unless marked
 inherited. A canonical option name or short spelling cannot collide with
-another option visible in that scope. Options cannot be repeated.
+another option visible in that scope. Options are single-occurrence by
+default; `max_occurrences` explicitly admits bounded repetitions.
 
 ## Token syntax
 
@@ -46,6 +47,60 @@ another option visible in that scope. Options cannot be repeated.
   including empty tokens and further delimiters. The application decides
   whether a forwarded tail is required and what it means.
 - A delimiter on a non-executable group is an error.
+
+## Closed choices, defaults and option relations
+
+A text option or positional may specify a nonempty `choices` slice. Each
+choice has an exact, case-sensitive value and an optional description.
+An empty slice means unrestricted text. Choice values must be nonempty
+control-free UTF-8; descriptions may be empty. Duplicate choice spellings,
+choices on non-text declarations and malformed fields are rejected during
+compile-time grammar validation. `enumChoices(E)` derives immutable choices
+from the named tags of the consumer's enum. An enum with no named tags is
+rejected rather than treated as unrestricted text. `Value.asEnum(E)`
+returns the corresponding tag or null; the Value union still carries
+borrowed text rather than introducing a second runtime value representation.
+Ordinary token admission rules still apply to choices, including the
+literal delimiter and option attachments.
+
+An option's positive `max_occurrences` bounds explicit appearances under
+its canonical long or short spelling, including inherited uses. Each
+appearance contributes one binding in argv order. A singleton duplicate
+retains the existing duplicate_option error; a repeated option exceeding
+its declared maximum returns too_many_occurrences. A required repeated
+option requires at least one occurrence. Invocation.option returns the
+first supplied occurrence, optionAt selects a zero-based occurrence, and
+optionCount counts supplied occurrences. No implicit last-wins policy is
+introduced.
+
+An optional single-occurrence valued option may declare a constant
+`default_value` with the same Value tag as its Kind. Text fallbacks must
+be control-free UTF-8 and obey closed choices. Flag defaults, defaults
+on required or repeated options, and incompatible default types are
+compile errors. Invocation.effectiveOption returns the first explicit
+value or the declared fallback. The fallback is not an argv binding,
+does not consume scratch or input budgets, and is not an explicit
+occurrence. Applications should keep sensitive or environment-dependent
+defaults outside the declaration because help displays declared defaults.
+
+A command may declare pairwise `relations` between two distinct canonical
+option names visible in that scope. A conflict is symmetric; a requirement
+is directed. Relations apply in their declaring command and descendants.
+Compile-time validation rejects unknown names, self-relations, duplicate
+relations (including reversed conflicts and ancestor duplicates), directly
+contradictory conflict/require pairs and conflicts between two explicitly
+required options. Mutual requirements are permitted. This is not a
+general-purpose constraint solver: transitive consistency, value-dependent
+rules, cardinality groups and product semantics remain consumer-owned.
+
+Conflicts are checked while admitting options and when selecting a child
+whose relations apply to already-admitted inherited options. The failure
+identifies the immutable pair of names and the argv index at which the
+conflict became applicable. Requirements are evaluated at final invocation
+against explicit presence, not effective defaults, and can be satisfied in
+either input order. Help and partial parsing do not require missing
+dependencies. Diagnostic failures carry the related canonical option
+name in addition to the subject, without copying supplied values.
 
 ## Offline requests
 
@@ -96,7 +151,10 @@ Positionals show their declared type and cardinality; an optional forwarding
 tail and literal delimiter behavior are described where applicable. A valued
 option's display label defaults to TEXT, INT or UINT; changing that label
 does not change its accepted syntax. Examples are consumer-authored text,
-not independently parsed or executed.
+not independently parsed or executed. Help also lists closed choices,
+constant fallback values, maximum repeat counts and visible constraints.
+Choice and text-default spellings are quoted in the human-readable
+description, without reading runtime values.
 
 Both help and diagnostics borrow a std.Io.Writer and allocate nothing.
 The writer is not flushed, closed or retried by the library. Write failure
@@ -127,14 +185,26 @@ come from the very same scanner used by full parsing. Only the final pending
 option value and missing final required inputs are treated as incomplete rather
 than errors. Other invalid completed tokens retain the original syntax failure.
 
-Static candidates are ordered by declaration: child names and aliases, visible
-unconsumed options, then applicable help/version and literal-delimiter tokens.
+Static candidates are ordered by declaration: child names and aliases,
+visible options with remaining occurrence capacity and no immediate conflict,
+then applicable help/version and literal-delimiter tokens. Children whose
+relations immediately conflict with admitted inherited options are omitted.
 They match the unfinished token by exact, case-sensitive prefix and fit within
 the remaining byte budget. The caller supplies a candidate slice; insufficient
 capacity returns candidate_storage_exhausted, with no published partial result.
 A completed help or version request has no more suggestions. The help prefix
 form offers only child names and aliases. After a forwarding delimiter, the
 result exposes the exact completed forwarded tail instead of interpreting it.
+
+Closed choice sets emit static candidates in declaration order, retaining
+the choice description or falling back to the slot description. For
+equals-attached options, a candidate borrows the original option spelling
+and attachment as well as the declared value; writeValue and the wire
+writer produce the exact combined replacement token. Closed sets do not
+publish a dynamic ValueRequest. They obey the same prefix, literal-routing,
+occurrence and replacement-byte limits as parsing. An exhausted candidate
+slice returns a failure, not a truncated list. Missing dependencies are
+permitted in partial contexts.
 
 A value request identifies its original immutable option or argument
 declaration, prefix, optional equals attachment, literal status and remaining
@@ -147,7 +217,8 @@ writer errors, and never flushes. This is syntax validation, not semantic
 approval or shell escaping. A raw completion token is data, not shell code.
 
 Both completion output slices borrow caller storage and immutable declarations;
-value prefixes and the forwarded tail borrow original input. Reusing scratch
+value prefixes, attached choice prefixes and the forwarded tail borrow
+original input. Reusing scratch
 invalidates previous results. No product action, callback, filesystem or shell
 operation occurs in the library. The caller owns any dynamic completion I/O and
 its bounds, as well as shell-specific transport and safe insertion.
@@ -351,7 +422,8 @@ its external argument and result transport remains separately qualified.
 
 ## Deliberately deferred
 
-Repeated options, general option conflicts and dependencies, default values,
-enum/path-specific syntax, additional optional positional shapes, explicit
-version aliases, introspection, edit-distance suggestions and general terminal presentation are future work. Do not advertise these as implemented or
-introduce a parallel declaration language for them.
+Path-specific syntax and discovery, additional optional positional shapes,
+configurable version aliases, machine-readable introspection, edit-distance
+suggestions, general terminal presentation and richer constraint systems
+remain future work. Do not advertise these as implemented or introduce a
+parallel declaration language for them.

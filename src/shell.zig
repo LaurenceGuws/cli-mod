@@ -59,6 +59,7 @@ pub const Records = struct {
             .word => |word| self.write(word, candidate.description),
             .long => |word| self.writeAttached("--", word, candidate.description),
             .short => |short| self.writeAttached("-", &.{short}, candidate.description),
+            .attached => |part| self.writeAttached(part.prefix, part.value, candidate.description),
         };
     }
 };

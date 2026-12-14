@@ -24,6 +24,38 @@ pub const Value = union(Kind) {
     text: []const u8,
     signed: i64,
     unsigned: u64,
+
+    /// Convert an admitted text value to an exact consumer-owned enum tag.
+    pub fn asEnum(self: Value, comptime E: type) ?E {
+        return if (self == .text) std.meta.stringToEnum(E, self.text) else null;
+    }
+};
+
+/// One member of a closed text value set. Empty descriptions inherit the slot description.
+pub const Choice = struct {
+    value: []const u8,
+    description: []const u8 = "",
+};
+
+/// Derive an immutable choice set from the exact names of a consumer-owned enum.
+pub fn enumChoices(comptime E: type) []const Choice {
+    const choices = comptime blk: {
+        const names = @typeInfo(E).@"enum".field_names;
+        if (names.len == 0) @compileError("CLI enum choices require at least one named tag");
+        var values: [names.len]Choice = undefined;
+        for (names, 0..) |name, i| {
+            values[i] = .{ .value = name };
+        }
+        break :blk values;
+    };
+    return &choices;
+}
+
+/// A syntax relation between explicitly supplied canonical option names.
+pub const Relation = struct {
+    kind: enum { conflicts, requires },
+    option: []const u8,
+    other: []const u8,
 };
 
 /// One option. Inherited options remain visible in descendant commands.
@@ -36,6 +68,12 @@ pub const Option = struct {
     value_name: ?[]const u8 = null,
     required: bool = false,
     inherited: bool = false,
+    /// Maximum number of explicit occurrences (one by default).
+    max_occurrences: usize = 1,
+    /// Closed set of admissible text values; empty means unrestricted.
+    choices: []const Choice = &.{},
+    /// Constant fallback for an optional single-valued option, not a supplied binding.
+    default_value: ?Value = null,
 };
 
 /// A positional slot. Only the final slot may be optional or repeated.
@@ -45,6 +83,8 @@ pub const Argument = struct {
     kind: Kind = .text,
     min: usize = 1,
     max: usize = 1,
+    /// Closed set of admissible text values; empty means unrestricted.
+    choices: []const Choice = &.{},
 };
 
 /// Explicit admission budgets, including literal and forwarded arguments.
@@ -62,6 +102,9 @@ pub const Code = enum {
     unknown_command,
     unknown_option,
     duplicate_option,
+    too_many_occurrences,
+    conflicting_options,
+    required_by_option,
     missing_value,
     unexpected_value,
     invalid_value,
@@ -99,6 +142,8 @@ pub fn Grammar(comptime Action: type) type {
             arguments: []const Argument = &.{},
             forward: bool = false,
             examples: []const []const u8 = &.{},
+            /// Applies in this scope and all descendants; names must be visible here.
+            relations: []const Relation = &.{},
         };
 
         /// Canonical resolved path, including the program root.
@@ -124,6 +169,8 @@ pub fn Grammar(comptime Action: type) type {
             scope: Scope,
             index: ?usize = null,
             subject: ?[]const u8 = null,
+            /// Second immutable option name for a relational syntax failure.
+            related: ?[]const u8 = null,
         };
 
         /// A successfully parsed action, borrowing argv and caller scratch.
@@ -133,13 +180,35 @@ pub fn Grammar(comptime Action: type) type {
             bindings: []const Binding,
             forwarded: []const []const u8 = &.{},
 
-            /// Look up a supplied option by its canonical declaration name.
+            /// Look up the first explicitly supplied option by its canonical name.
             pub fn option(self: Invocation, name: []const u8) ?Value {
+                return self.optionAt(name, 0);
+            }
+
+            /// Look up an explicit occurrence by zero-based input order.
+            pub fn optionAt(self: Invocation, name: []const u8, index: usize) ?Value {
+                var at: usize = 0;
                 for (self.bindings) |binding| switch (binding.source) {
-                    .option => |spec| if (eq(spec.name, name)) return binding.value,
+                    .option => |spec| if (eq(spec.name, name)) {
+                        if (at == index) return binding.value;
+                        at += 1;
+                    },
                     .argument => {},
                 };
                 return null;
+            }
+
+            /// Count explicit occurrences only; a fallback does not count.
+            pub fn optionCount(self: Invocation, name: []const u8) usize {
+                return countOption(self.bindings, name);
+            }
+
+            /// Return the first explicit value, otherwise the declared constant fallback.
+            /// Does not create a binding or satisfy a presence relation.
+            pub fn effectiveOption(self: Invocation, name: []const u8) ?Value {
+                if (self.option(name)) |value| return value;
+                const spec = findOptionName(&self.scope, name) orelse return null;
+                return spec.default_value;
             }
 
             /// Look up an admitted positional by its zero-based order.
@@ -183,7 +252,7 @@ pub fn Grammar(comptime Action: type) type {
                     .argument => |spec| spec.kind,
                 };
                 if (value.len > self.max_bytes or std.mem.indexOfScalar(u8, value, 0) != null) return false;
-                if (convert(kind, value) == null) return false;
+                if (convertSource(self.source, value) == null) return false;
                 if (!self.literal and self.attachment.len == 0 and value.len > 1 and
                     value[0] == '-' and !(kind == .signed and isDecimal(value, true))) return false;
                 if (self.avoid_children and findChild(scope.current(), value) != null) return false;
@@ -263,8 +332,17 @@ pub fn Grammar(comptime Action: type) type {
             for (scope.path(), 0..) |node, depth| {
                 for (node.options) |*spec| {
                     if (!spec.required or (depth + 1 != scope.len and !spec.inherited)) continue;
-                    if (!optionSeen(state.bindings, spec)) {
+                    if (countOption(state.bindings, spec.name) == 0) {
                         return .{ .failure = fail(scope, .missing_option, null, spec.name) };
+                    }
+                }
+            }
+            for (scope.path()) |node| {
+                for (node.relations) |relation| {
+                    if (relation.kind == .requires and countOption(state.bindings, relation.option) != 0 and
+                        countOption(state.bindings, relation.other) == 0)
+                    {
+                        return .{ .failure = relationFailure(scope, .required_by_option, null, relation) };
                     }
                 }
             }
@@ -293,20 +371,25 @@ pub fn Grammar(comptime Action: type) type {
                 .failure => |failure| return .{ .failure = failure },
             };
             var result: Completion = .{ .scope = state.scope, .bindings = state.bindings };
+            var collect: completion.Collector = .{
+                .storage = candidates,
+                .prefix = prefix,
+                .max_bytes = state.remaining_bytes,
+            };
             if (state.forwarded) |tail| {
                 result.forwarded = tail;
                 return .{ .suggestions = result };
             }
             if (state.pending) |option| {
                 result.value = .{ .source = .{ .option = option }, .prefix = prefix, .max_bytes = state.remaining_bytes };
-                return .{ .suggestions = result };
+                return finishCompletion(result, &collect);
             }
             if (!state.literal and !state.help_path and
                 std.mem.startsWith(u8, prefix, "-"))
             {
                 if (std.mem.indexOfScalar(u8, prefix, '=')) |offset| {
                     if (findOption(&state.scope, prefix[0..offset])) |option| {
-                        if (option.kind != .flag and !optionSeen(state.bindings, option)) {
+                        if (option.kind != .flag and optionAvailable(state, option)) {
                             result.value = .{
                                 .source = .{ .option = option },
                                 .prefix = prefix[offset + 1 ..],
@@ -315,17 +398,16 @@ pub fn Grammar(comptime Action: type) type {
                             };
                         }
                     }
-                    return .{ .suggestions = result };
+                    return finishCompletion(result, &collect);
                 }
             }
-            var collect: completion.Collector = .{
-                .storage = candidates,
-                .prefix = prefix,
-                .max_bytes = state.remaining_bytes,
-            };
             if (!state.literal) {
                 if (state.positional_count == 0) {
-                    for (state.scope.current().children) |child| {
+                    for (state.scope.current().children) |*child| {
+                        var child_scope = state.scope;
+                        child_scope.nodes[child_scope.len] = child;
+                        child_scope.len += 1;
+                        if (!state.help_path and conflict(child_scope, state.bindings, null) != null) continue;
                         collect.add(.{ .spelling = .{ .word = child.name }, .description = child.description });
                         for (child.aliases) |alias| {
                             collect.add(.{ .spelling = .{ .word = alias }, .description = child.description });
@@ -336,7 +418,7 @@ pub fn Grammar(comptime Action: type) type {
                     for (state.scope.path(), 0..) |node, depth| {
                         for (node.options) |*option| {
                             if (depth + 1 != state.scope.len and !option.inherited) continue;
-                            if (optionSeen(state.bindings, option)) continue;
+                            if (!optionAvailable(state, option)) continue;
                             collect.add(.{ .spelling = .{ .long = option.name }, .description = option.description });
                             if (option.short) |short| {
                                 collect.add(.{ .spelling = .{ .short = short }, .description = option.description });
@@ -357,8 +439,6 @@ pub fn Grammar(comptime Action: type) type {
                     }
                 }
             }
-            if (collect.overflow) return .{ .failure = fail(state.scope, .candidate_storage_exhausted, null, null) };
-            result.candidates = candidates[0..collect.used];
             if (!state.help_path and state.scope.current().action != null) {
                 if (positionalAt(state.scope.current(), state.positional_count)) |argument| {
                     // A partial minus is useful for signed coordinates and literal text.
@@ -376,7 +456,41 @@ pub fn Grammar(comptime Action: type) type {
                     }
                 }
             }
+            return finishCompletion(result, &collect);
+        }
+
+        fn finishCompletion(initial: Completion, collect: *completion.Collector) CompletionResult {
+            var result = initial;
+            if (result.value) |request| {
+                const choices = switch (request.source) {
+                    inline else => |spec| spec.choices,
+                };
+                if (choices.len != 0) {
+                    for (choices) |choice| {
+                        if (!request.accepts(result.scope, choice.value)) continue;
+                        const description = if (choice.description.len != 0) choice.description else switch (request.source) {
+                            inline else => |spec| spec.description,
+                        };
+                        collect.add(.{
+                            .spelling = if (request.attachment.len == 0)
+                                .{ .word = choice.value }
+                            else
+                                .{ .attached = .{ .prefix = request.attachment, .value = choice.value } },
+                            .description = description,
+                        });
+                    }
+                    // A closed declaration supplies its own candidates, not a dynamic request.
+                    result.value = null;
+                }
+            }
+            if (collect.overflow) return .{ .failure = fail(result.scope, .candidate_storage_exhausted, null, null) };
+            result.candidates = collect.storage[0..collect.used];
             return .{ .suggestions = result };
+        }
+
+        fn optionAvailable(state: ScanState, option: *const Option) bool {
+            return countOption(state.bindings, option.name) < option.max_occurrences and
+                conflict(state.scope, state.bindings, option.name) == null;
         }
 
         fn scan(
@@ -453,8 +567,12 @@ pub fn Grammar(comptime Action: type) type {
                     const spelling = word[0 .. equals orelse word.len];
                     const spec = findOption(&scope, spelling) orelse
                         return .{ .failure = fail(scope, .unknown_option, at, null) };
-                    if (optionSeen(scratch[0..used], spec)) {
-                        return .{ .failure = fail(scope, .duplicate_option, at, spec.name) };
+                    if (countOption(scratch[0..used], spec.name) >= spec.max_occurrences) {
+                        const code: Code = if (spec.max_occurrences == 1) .duplicate_option else .too_many_occurrences;
+                        return .{ .failure = fail(scope, code, at, spec.name) };
+                    }
+                    if (conflict(scope, scratch[0..used], spec.name)) |relation| {
+                        return .{ .failure = relationFailure(scope, .conflicting_options, at, relation) };
                     }
                     const option_index = at;
                     const value: Value = if (spec.kind == .flag) blk: {
@@ -478,7 +596,7 @@ pub fn Grammar(comptime Action: type) type {
                             at += 1;
                             break :next candidate;
                         };
-                        break :blk convert(spec.kind, text) orelse
+                        break :blk convertSource(.{ .option = spec }, text) orelse
                             return .{ .failure = fail(scope, .invalid_value, at, spec.name) };
                     };
                     if (used == scratch.len) return .{ .failure = fail(scope, .storage_exhausted, option_index, null) };
@@ -490,12 +608,15 @@ pub fn Grammar(comptime Action: type) type {
                     if (findChild(command, word)) |child| {
                         scope.nodes[scope.len] = child;
                         scope.len += 1;
+                        if (conflict(scope, scratch[0..used], null)) |relation| {
+                            return .{ .failure = relationFailure(scope, .conflicting_options, at, relation) };
+                        }
                         continue;
                     }
                 }
                 if (command.action == null) return .{ .failure = fail(scope, .unknown_command, at, null) };
                 const spec = positional orelse return .{ .failure = fail(scope, .unexpected_argument, at, null) };
-                const value = convert(spec.kind, word) orelse
+                const value = convertSource(.{ .argument = spec }, word) orelse
                     return .{ .failure = fail(scope, .invalid_value, at, spec.name) };
                 if (used == scratch.len) return .{ .failure = fail(scope, .storage_exhausted, at, null) };
                 scratch[used] = .{ .source = .{ .argument = spec }, .value = value };
@@ -513,12 +634,35 @@ pub fn Grammar(comptime Action: type) type {
             } };
         }
 
-        fn optionSeen(bindings: []const Binding, spec: *const Option) bool {
+        fn countOption(bindings: []const Binding, name: []const u8) usize {
+            var count: usize = 0;
             for (bindings) |binding| switch (binding.source) {
-                .option => |previous| if (previous == spec) return true,
+                .option => |spec| if (eq(spec.name, name)) {
+                    count += 1;
+                },
                 .argument => {},
             };
-            return false;
+            return count;
+        }
+
+        fn conflict(scope: Scope, bindings: []const Binding, extra: ?[]const u8) ?Relation {
+            for (scope.path()) |node| {
+                for (node.relations) |relation| {
+                    if (relation.kind != .conflicts) continue;
+                    const first = countOption(bindings, relation.option) != 0 or
+                        (extra != null and eq(extra.?, relation.option));
+                    const second = countOption(bindings, relation.other) != 0 or
+                        (extra != null and eq(extra.?, relation.other));
+                    if (first and second) return relation;
+                }
+            }
+            return null;
+        }
+
+        fn relationFailure(scope: Scope, code: Code, index: ?usize, relation: Relation) Failure {
+            var failure = fail(scope, code, index, relation.option);
+            failure.related = relation.other;
+            return failure;
         }
 
         /// Write help for a parser-resolved scope without allocating or flushing.
@@ -564,6 +708,16 @@ pub fn Grammar(comptime Action: type) type {
                 if (!validName(spec.name) or !validPresentationText(spec.description)) {
                     @compileError("invalid CLI option declaration");
                 }
+                validateChoices(spec.kind, spec.choices);
+                if (spec.max_occurrences == 0) @compileError("CLI option occurrence limit must be positive");
+                if (spec.default_value) |value| {
+                    if (spec.required or spec.max_occurrences != 1 or spec.kind == .flag or
+                        std.meta.activeTag(value) != spec.kind or
+                        (value == .text and (!shell.validField(value.text) or !choiceAllows(spec.choices, value.text))))
+                    {
+                        @compileError("invalid CLI option default");
+                    }
+                }
                 if (spec.value_name) |label| {
                     if (spec.kind == .flag or !validLabel(label)) {
                         @compileError("invalid CLI option value label");
@@ -594,8 +748,32 @@ pub fn Grammar(comptime Action: type) type {
                 {
                     @compileError("invalid CLI positional declaration");
                 }
+                validateChoices(spec.kind, spec.choices);
                 if (i + 1 != node.arguments.len and (spec.min != 1 or spec.max != 1)) {
                     @compileError("only the final CLI positional may be optional or repeated");
+                }
+            }
+            var scope: Scope = .{};
+            for (parents) |parent| {
+                scope.nodes[scope.len] = parent;
+                scope.len += 1;
+            }
+            scope.nodes[scope.len] = node;
+            scope.len += 1;
+            for (node.relations, 0..) |relation, i| {
+                if (eq(relation.option, relation.other)) @compileError("invalid CLI option relation");
+                const first = findOptionName(&scope, relation.option) orelse @compileError("invalid CLI option relation");
+                const second = findOptionName(&scope, relation.other) orelse @compileError("invalid CLI option relation");
+                if (relation.kind == .conflicts and first.required and second.required) {
+                    @compileError("required CLI options cannot conflict");
+                }
+                for (node.relations[0..i]) |previous| {
+                    validateRelationPair(relation, previous);
+                }
+                for (parents) |parent| {
+                    for (parent.relations) |previous| {
+                        validateRelationPair(relation, previous);
+                    }
                 }
             }
             for (node.children, 0..) |*child, i| {
@@ -631,6 +809,16 @@ pub fn Grammar(comptime Action: type) type {
         fn findChild(command: *const Command, word: []const u8) ?*const Command {
             for (command.children) |*child| {
                 if (commandMatches(child, word)) return child;
+            }
+            return null;
+        }
+
+        fn findOptionName(scope: *const Scope, name: []const u8) ?*const Option {
+            for (scope.path(), 0..) |node, depth| {
+                for (node.options) |*spec| {
+                    if (depth + 1 != scope.len and !spec.inherited) continue;
+                    if (eq(spec.name, name)) return spec;
+                }
             }
             return null;
         }
@@ -686,6 +874,43 @@ fn validPresentationText(text: []const u8) bool {
         if (byte < 32 or byte == 127) return false;
     }
     return true;
+}
+
+fn validateChoices(comptime kind: Kind, comptime choices: []const Choice) void {
+    if (choices.len != 0 and kind != .text) @compileError("CLI choices require text syntax");
+    for (choices, 0..) |choice, i| {
+        if (choice.value.len == 0 or !shell.validField(choice.value) or !shell.validField(choice.description)) {
+            @compileError("invalid CLI choice");
+        }
+        for (choices[0..i]) |previous| {
+            if (eq(choice.value, previous.value)) @compileError("duplicate CLI choice");
+        }
+    }
+}
+
+fn choiceAllows(choices: []const Choice, value: []const u8) bool {
+    if (choices.len == 0) return true;
+    for (choices) |choice| {
+        if (eq(choice.value, value)) return true;
+    }
+    return false;
+}
+
+fn convertSource(source: Source, text: []const u8) ?Value {
+    return switch (source) {
+        inline else => |spec| if (choiceAllows(spec.choices, text)) convert(spec.kind, text) else null,
+    };
+}
+
+fn validateRelationPair(comptime a: Relation, comptime b: Relation) void {
+    const same = eq(a.option, b.option) and eq(a.other, b.other);
+    const reverse = eq(a.option, b.other) and eq(a.other, b.option);
+    if (a.kind == b.kind and (same or (a.kind == .conflicts and reverse))) {
+        @compileError("duplicate CLI option relation");
+    }
+    if (a.kind != b.kind and (same or reverse)) {
+        @compileError("contradictory CLI option relation");
+    }
 }
 
 fn optionCollision(a: Option, b: Option) bool {

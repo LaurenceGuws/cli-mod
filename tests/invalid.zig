@@ -10,6 +10,20 @@ fn chain(comptime remaining: usize) G.Command {
         .{ .name = "group", .description = "Group", .children = &.{chain(remaining - 1)} };
 }
 
+const default_options = [_]cli.Option{
+    .{ .name = "one", .description = "One", .required = true },
+    .{ .name = "two", .description = "Two", .required = true },
+};
+
+const pair_options = [_]cli.Option{
+    .{ .name = "one", .description = "One", .inherited = true },
+    .{ .name = "two", .description = "Two", .inherited = true },
+};
+
+const conflict_pair: cli.Relation = .{ .kind = .conflicts, .option = "one", .other = "two" };
+const reverse_conflict: cli.Relation = .{ .kind = .conflicts, .option = "two", .other = "one" };
+const require_pair: cli.Relation = .{ .kind = .requires, .option = "one", .other = "two" };
+
 const root: G.Command = switch (scenario) {
     0 => .{ .name = "app", .description = "Application", .children = &.{
         .{ .name = "first", .description = "First", .action = .run, .aliases = &.{"x"} },
@@ -56,6 +70,52 @@ const root: G.Command = switch (scenario) {
         .options = &.{.{ .name = "flag", .description = "Flag", .value_name = "VALUE" }},
     },
     8 => .{ .name = "app", .description = "Application", .action = .run, .examples = &.{"app\nother"} },
+    9 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
+        .{ .name = "value", .description = "Value", .kind = .unsigned, .choices = &.{.{ .value = "one" }} },
+    } },
+    10 => .{ .name = "app", .description = "App", .action = .run, .arguments = &.{
+        .{ .name = "VALUE", .description = "Value", .choices = &.{ .{ .value = "a" }, .{ .value = "a" } } },
+    } },
+    11 => .{ .name = "app", .description = "App", .action = .run, .arguments = &.{
+        .{ .name = "VALUE", .description = "Value", .choices = &.{.{ .value = "a\n" }} },
+    } },
+    12 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
+        .{ .name = "value", .description = "Value", .max_occurrences = 0 },
+    } },
+    13 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
+        .{ .name = "value", .description = "Value", .kind = .unsigned, .default_value = .{ .text = "a" } },
+    } },
+    14 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
+        .{ .name = "value", .description = "Value", .kind = .text, .required = true, .default_value = .{ .text = "a" } },
+    } },
+    15 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
+        .{ .name = "value", .description = "Value", .kind = .text, .max_occurrences = 2, .default_value = .{ .text = "a" } },
+    } },
+    16 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
+        .{ .name = "value", .description = "Value", .kind = .text, .choices = &.{.{ .value = "b" }}, .default_value = .{ .text = "a" } },
+    } },
+    17 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
+        .{ .name = "value", .description = "Value", .default_value = .{ .flag = {} } },
+    } },
+    18 => .{ .name = "app", .description = "App", .action = .run, .options = &pair_options, .relations = &.{
+        .{ .kind = .requires, .option = "one", .other = "missing" },
+    } },
+    19 => .{ .name = "app", .description = "App", .action = .run, .options = &pair_options, .relations = &.{
+        .{ .kind = .requires, .option = "one", .other = "one" },
+    } },
+    20 => .{ .name = "app", .description = "App", .action = .run, .options = &pair_options, .relations = &.{ conflict_pair, reverse_conflict } },
+    21 => .{ .name = "app", .description = "App", .action = .run, .options = &pair_options, .relations = &.{ conflict_pair, require_pair } },
+    22 => .{ .name = "app", .description = "App", .action = .run, .options = &default_options, .relations = &.{conflict_pair} },
+    23 => .{
+        .name = "app",
+        .description = "App",
+        .options = &pair_options,
+        .relations = &.{conflict_pair},
+        .children = &.{.{ .name = "run", .description = "Run", .action = .run, .relations = &.{reverse_conflict} }},
+    },
+    24 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
+        .{ .name = "value", .description = "Value", .kind = .text, .choices = cli.enumChoices(enum(u8) { _ }) },
+    } },
     else => @compileError("unknown negative test scenario"),
 };
 
