@@ -90,3 +90,20 @@ Fish supplies a synthetic prefix ending at the edited token, not necessarily
 the physical end of the buffer. The actual native insertion proof retains
 later arguments. Do not claim physical end-of-line enforcement for Fish.
 No shell profile or consumer is migrated.
+
+## D0008 | 2026-12-14 | Native Zsh adapter
+
+Reuse completion wire v1 and the caller's native compinit. Bind the
+registration to the selected literal executable. Admit the native command
+words through the edited token with a literal guard, then use native quote
+removal and compadd insertion and display. Zsh's bundled PCRE and system
+modules supply literal admission and bounded byte reads. No evaluation of
+input or provider output; retain native compadd quoting. Check provider
+exit, EOF and complete response framing before publishing.
+
+Qualify ZLE with history expansion enabled, including native descriptions,
+wire capacities, quoted substitutions, suffix preservation and a command in
+a pipeline. Refuse nonempty native suffixes under COMPLETE_IN_WORD rather
+than inventing replacement semantics. Earlier command segments and the
+native shell's independent expansion widgets remain outside this contract.
+No profile or consumer is migrated.

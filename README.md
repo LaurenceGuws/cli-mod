@@ -19,7 +19,7 @@ Contextual help and human diagnostics write directly to a caller-owned writer.
 They share the parser's declarations and canonical scope, with optional ANSI
 styling and an automatic color policy for a selected stream. The shared partial
 parser provides static completion candidates and typed dynamic-value requests.
-A bounded completion transport and native Bash and Fish adapters are available.
+A bounded completion transport and native Bash, Fish and Zsh adapters are available.
 Other shell adapters, introspection and general-purpose terminal presentation remain
 future work.
 See [grammar contract](docs/grammar.md) for exact semantics and
@@ -139,10 +139,29 @@ The optional `zig build fish-test` step uses native completion queries and an
 isolated interactive PTY. It requires Fish and Python 3, not additional
 Python packages or user configuration.
 
+### Zsh completion
+
+Generate registration with `try cli.shell.writeZsh("demo", writer)`, then
+source the script after initializing Zsh's native completion system
+(`autoload -Uz compinit; compinit`). The adapter uses the bundled
+Zsh PCRE and system modules and the same completion endpoint as Bash and
+Fish. It admits literal native command words, uses native quote removal
+and lets compadd own insertion and candidate descriptions.
+
+The adapter completes the current command segment, including a literal
+command in a pipeline. Later arguments are preserved by ZLE. With
+COMPLETE_IN_WORD enabled, a nonempty native suffix is refused rather than
+silently overwritten. Unsupported expansion-dependent words are not
+admitted to the endpoint.
+
+The optional `zig build zsh-test` step qualifies the actual completion
+registration, pager descriptions, exact transport limits and ZLE
+insertion in a private PTY, with Python 3 and no extra packages.
+
 The optional `zig build shell-test` step runs a non-installed synthetic
 executable through Bash, Fish, Zsh, PowerShell, POSIX sh and Nushell using
 Python 3 as the test driver. It qualifies exact argument and fixture-result
-transport; the native Bash and Fish gates are separate. No shell profile
+transport; the native Bash, Fish and Zsh gates are separate. No shell profile
 or installed executable is changed.
 
 ## Development

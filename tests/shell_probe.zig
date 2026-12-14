@@ -18,6 +18,8 @@ pub fn main(init: std.process.Init) !void {
         try cli.shell.writeBash("cli-mod-shell-probe", writer);
     } else if (std.mem.eql(u8, argv[1], "fish-script")) {
         try cli.shell.writeFish("cli-mod-shell-probe", writer);
+    } else if (std.mem.eql(u8, argv[1], "zsh-script")) {
+        try cli.shell.writeZsh("cli-mod-shell-probe", writer);
     } else if (std.mem.eql(u8, argv[1], "complete") or std.mem.eql(u8, argv[1], cli.shell.endpoint)) {
         if (argv.len < 3) return error.InvalidFixtureInvocation;
         const native = std.mem.eql(u8, argv[1], cli.shell.endpoint);

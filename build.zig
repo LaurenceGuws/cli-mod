@@ -71,6 +71,11 @@ pub fn build(b: *std.Build) void {
     fish_pty.addArtifactArg(shell_probe);
     fish_pty.setCwd(b.path("."));
     b.step("fish-test", "Qualify native Fish completion queries and insertion in a private PTY").dependOn(&fish_pty.step);
+    const zsh_pty = b.addSystemCommand(&.{ "python3", "-B" });
+    zsh_pty.addFileArg(b.path("tests/zsh_pty.py"));
+    zsh_pty.addArtifactArg(shell_probe);
+    zsh_pty.setCwd(b.path("."));
+    b.step("zsh-test", "Qualify native Zsh completion and insertion in a private PTY").dependOn(&zsh_pty.step);
     b.default_step.dependOn(tests);
     const format = b.addFmt(.{
         .paths = &.{ b.path("build.zig"), b.path("build.zig.zon"), b.path("src"), b.path("tests") },

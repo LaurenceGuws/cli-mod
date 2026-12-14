@@ -90,6 +90,14 @@ pub fn writeFish(program: []const u8, writer: *Writer) (error{InvalidProgram} ||
     try writer.print("complete -c {s} -f -k -a '(_cli_mod_fish_complete_v1 {s})'\n", .{ program, program });
 }
 
+/// Generate a sourceable Zsh v1 registration for an initialized compinit.
+/// No profile is edited. Invalid names leave the borrowed writer untouched.
+pub fn writeZsh(program: []const u8, writer: *Writer) (error{InvalidProgram} || Writer.Error)!void {
+    if (!validProgram(program)) return error.InvalidProgram;
+    try writer.writeAll(@embedFile("zsh.zsh"));
+    try writer.print("compdef '_cli_mod_zsh_complete_v1 {s}' {s}\n", .{ program, program });
+}
+
 fn validProgram(program: []const u8) bool {
     if (program.len == 0 or !std.ascii.isAlphanumeric(program[0])) return false;
     for (program) |byte| {
