@@ -1,0 +1,59 @@
+//! Exposes the library and qualifies its public interface without installing a program.
+const std = @import("std");
+
+/// Registers the cli module and the source-local and consumer tests.
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    const cli = b.addModule("cli", .{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const tests = b.step("test", "Run module and consumer tests");
+    const library_tests = b.addTest(.{ .root_module = cli });
+    tests.dependOn(&b.addRunArtifact(library_tests).step);
+    const consumer = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tests/consumer.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "cli", .module = cli }},
+    }) });
+    tests.dependOn(&b.addRunArtifact(consumer).step);
+    const invalid_cases = [_][]const u8{
+        "ambiguous CLI alias",
+        "CLI option shadows an inherited option",
+        "only the final CLI positional may be optional or repeated",
+        "invalid or reserved CLI short option",
+        "CLI command depth exceeds eight",
+    };
+    for (invalid_cases, 0..) |message, index| {
+        const scenario = b.addOptions();
+        scenario.addOption(usize, "index", index);
+        const negative = b.addTest(.{
+            .name = b.fmt("invalid-grammar-{d}", .{index}),
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tests/invalid.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{.{ .name = "cli", .module = cli }},
+            }),
+        });
+        negative.root_module.addOptions("scenario", scenario);
+        negative.expect_errors = .{ .contains = message };
+        tests.dependOn(&negative.step);
+    }
+    b.default_step.dependOn(tests);
+    const format = b.addFmt(.{
+        .paths = &.{ b.path("build.zig"), b.path("build.zig.zon"), b.path("src"), b.path("tests") },
+        .check = true,
+    });
+    const audit = b.step("audit", "Audit all owned Zig source in the checkout");
+    const audit_command = b.addSystemCommand(&.{ "zig-audit", "check" });
+    audit_command.setCwd(b.path("."));
+    audit.dependOn(&audit_command.step);
+    const check = b.step("check", "Run formatting, audit and tests");
+    check.dependOn(&format.step);
+    check.dependOn(audit);
+    check.dependOn(tests);
+}
