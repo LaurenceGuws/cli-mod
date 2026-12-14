@@ -127,3 +127,21 @@ with later argv retained. Nushell exposes only the prefix even inline;
 a hidden intra-token suffix may remain after insertion. This is a
 known native limitation, not a claimed rejection or qualified case.
 No profile, global dispatcher, installed software or consumer is changed.
+
+## D0010 | 2026-12-14 | Native PowerShell adapter
+
+Use the native argument completer and command AST under Standard native
+argument passing. Literal AST values feed the same v1 endpoint; native
+replacement extents permit refusing a nonempty intra-token suffix. Use
+runtime single-quote escaping and structured CompletionResult values,
+without interpreting response text. Omit the native stop-parsing marker
+even when offered by the provider, because it cannot be preserved through
+ordinary quoted insertion.
+
+PowerShell's bundled .NET process APIs supply exact argv, bounded stdout,
+discarded stderr, strict UTF-8 and exit status without another shell.
+Inherit the FileSystem working directory and impose a cancellation deadline
+on provider I/O and exit waiting, attempting termination of a still-running
+provider on timeout. Qualify native queries and actual PSReadLine insertion
+on Linux; do not claim Windows or Legacy argument passing. No profile or
+consumer is migrated. POSIX sh remains transport-only.

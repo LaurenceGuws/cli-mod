@@ -81,6 +81,11 @@ pub fn build(b: *std.Build) void {
     nu_pty.addArtifactArg(shell_probe);
     nu_pty.setCwd(b.path("."));
     b.step("nu-test", "Qualify native Nushell completion queries and Reedline insertion in a private PTY").dependOn(&nu_pty.step);
+    const pwsh_pty = b.addSystemCommand(&.{ "python3", "-B" });
+    pwsh_pty.addFileArg(b.path("tests/pwsh_pty.py"));
+    pwsh_pty.addArtifactArg(shell_probe);
+    pwsh_pty.setCwd(b.path("."));
+    b.step("pwsh-test", "Qualify native PowerShell completion and PSReadLine insertion in a private PTY").dependOn(&pwsh_pty.step);
     b.default_step.dependOn(tests);
     const format = b.addFmt(.{
         .paths = &.{ b.path("build.zig"), b.path("build.zig.zon"), b.path("src"), b.path("tests") },

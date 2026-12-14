@@ -107,6 +107,14 @@ pub fn writeNu(program: []const u8, writer: *Writer) (error{InvalidProgram} || W
     try writer.print("def \"cli-mod complete {s}\" [place: record] {{ _cli_mod_nu_complete_v1 \"{s}\" $place }}\n", .{ program, program });
 }
 
+/// Generate a native PowerShell completer for explicit sourcing.
+/// Uses the PowerShell runtime's process and completion APIs, not another shell.
+pub fn writePwsh(program: []const u8, writer: *Writer) (error{InvalidProgram} || Writer.Error)!void {
+    if (!validProgram(program)) return error.InvalidProgram;
+    try writer.writeAll(@embedFile("pwsh.ps1"));
+    try writer.print("Register-ArgumentCompleter -Native -CommandName '{s}' -ScriptBlock {{ param($wordToComplete, $commandAst, $cursorPosition); Invoke-CliModCompletionV1 '{s}' $wordToComplete $commandAst $cursorPosition }}\n", .{ program, program });
+}
+
 fn validProgram(program: []const u8) bool {
     if (program.len == 0 or !std.ascii.isAlphanumeric(program[0])) return false;
     for (program) |byte| {

@@ -705,3 +705,14 @@ test "Nushell generation accepts only literal executable names" {
     try std.testing.expect(std.mem.endsWith(u8, writer.buffered(), "def \"cli-mod complete my-cli.v1\" [place: record] { _cli_mod_nu_complete_v1 \"my-cli.v1\" $place }\n"));
     try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "extern my-cli.v1") == null);
 }
+
+test "PowerShell generation accepts only literal executable names" {
+    var bytes: [8192]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    for ([_][]const u8{ "", "-unsafe", "some name", "cmd;echo", "cmd$(x)", "../cmd", "a/b", "a\nb" }) |invalid| {
+        try std.testing.expectError(error.InvalidProgram, cli.shell.writePwsh(invalid, &writer));
+    }
+    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
+    try cli.shell.writePwsh("my-cli.v1", &writer);
+    try std.testing.expect(std.mem.endsWith(u8, writer.buffered(), "Register-ArgumentCompleter -Native -CommandName 'my-cli.v1' -ScriptBlock { param($wordToComplete, $commandAst, $cursorPosition); Invoke-CliModCompletionV1 'my-cli.v1' $wordToComplete $commandAst $cursorPosition }\n"));
+}

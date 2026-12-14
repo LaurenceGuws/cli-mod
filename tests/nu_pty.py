@@ -1,12 +1,10 @@
 """Exercise generated Nushell completion, bounded capture and actual Reedline argv."""
-import errno
 import fcntl
 import json
 import os
 import pathlib
 import pty
 import re
-import select
 import shutil
 import signal
 import struct
@@ -14,9 +12,9 @@ import subprocess
 import sys
 import tempfile
 import termios
-import time
 
-from pty_io import send
+from functools import partial
+from pty_io import read_until as pty_read_until, send
 
 PROBE = pathlib.Path(sys.argv[1]).resolve()
 PROGRAM = PROBE.name
@@ -44,30 +42,7 @@ def query(nu, env, config, init, line):
                  + " | commandline complete --detailed | select value description | to json -r")
     return json.loads(output)
 
-def read_until(fd, marker, seconds=6):
-    """Answer Reedline's terminal cursor queries while awaiting an actual receipt."""
-    deadline = time.monotonic() + seconds
-    data = bytearray()
-    scan = 0
-    while marker not in data:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-            raise AssertionError(f"Reedline timeout waiting for {marker!r}: {bytes(data[-2000:])!r}")
-        try:
-            chunk = os.read(fd, 65536)
-        except OSError as exc:
-            if exc.errno != errno.EIO:
-                raise
-            raise AssertionError(f"PTY closed: {bytes(data[-2000:])!r}") from exc
-        if not chunk:
-            raise AssertionError(f"PTY EOF: {bytes(data[-2000:])!r}")
-        data.extend(chunk)
-        if len(data) > 1024 * 1024:
-            raise AssertionError("PTY output exceeded test budget")
-        while (index := data.find(b"\x1b[6n", scan)) >= 0:
-            os.write(fd, b"\x1b[1;1R")
-            scan = index + 4
-    return bytes(data)
+read_until = partial(pty_read_until, seconds=6, reply_cursor=True)
 
 def inserted(fd, line, expected, replacement, cursor="", allow_known_suffix=False):
     send(fd, PROGRAM + " " + line + cursor + "\t")

@@ -19,9 +19,9 @@ Contextual help and human diagnostics write directly to a caller-owned writer.
 They share the parser's declarations and canonical scope, with optional ANSI
 styling and an automatic color policy for a selected stream. The shared partial
 parser provides static completion candidates and typed dynamic-value requests.
-A bounded completion transport and native Bash, Fish, Zsh and Nushell adapters are available.
-Other shell adapters, introspection and general-purpose terminal presentation remain
-future work.
+A bounded completion transport and native Bash, Fish, Zsh, Nushell and
+PowerShell adapters are available. Introspection and general-purpose terminal
+presentation remain future work.
 See [grammar contract](docs/grammar.md) for exact semantics and
 [decision log](decisionlog.md) for the project's direction.
 
@@ -196,10 +196,37 @@ explicit dispatcher composition, ordinary external argv, exact wire bounds
 and real Reedline insertion in a private PTY. It requires Nushell, Bash
 and Python 3. It reports the native mid-token limitation separately.
 
+### PowerShell completion
+
+Generate a sourceable script with `try cli.shell.writePwsh("demo", writer)`.
+Dot-source it in PowerShell to register a native argument completer for the
+selected application. The adapter uses the native command AST, completion
+replacement context and runtime single-quote escaping, with the same
+offline completion endpoint as the other shells.
+
+The adapter requires Standard native argument passing. It admits literal
+arguments and incomplete final quotes, preserves later arguments, and
+refuses edits inside a token when the AST exposes a remaining suffix.
+Expressions, expansion-dependent words, unsupported parameter syntax and
+the special --% stop-parsing marker are not admitted.
+
+PowerShell's bundled .NET process APIs provide bounded byte capture and
+exit status directly, without another shell. The child uses the current
+FileSystem location and a literal argument list. A three-second cancellation
+deadline bounds provider I/O and waiting; the adapter attempts to terminate
+a still-running provider on refusal or timeout. The producer must still be
+a read-only, bounded completion endpoint.
+
+The optional `zig build pwsh-test` step qualifies native TabExpansion2
+queries, response bounds and PSReadLine insertion with actual argv receipts.
+It requires PowerShell, PSReadLine and Python 3. PowerShell 7.7.1 with
+PSReadLine 2.4.5 on Linux is the qualified runtime; Windows argument-passing
+modes and other platforms are not qualified by this gate.
+
 The optional `zig build shell-test` step runs a non-installed synthetic
 executable through Bash, Fish, Zsh, PowerShell, POSIX sh and Nushell using
 Python 3 as the test driver. It qualifies exact argument and fixture-result
-transport; the native Bash, Fish, Zsh and Nushell gates are separate. No shell profile
+transport; the five native shell gates are separate. No shell profile
 or installed executable is changed.
 
 ## Development

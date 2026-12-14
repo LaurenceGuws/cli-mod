@@ -22,6 +22,8 @@ pub fn main(init: std.process.Init) !void {
         try cli.shell.writeZsh("cli-mod-shell-probe", writer);
     } else if (std.mem.eql(u8, argv[1], "nu-script")) {
         try cli.shell.writeNu("cli-mod-shell-probe", writer);
+    } else if (std.mem.eql(u8, argv[1], "pwsh-script")) {
+        try cli.shell.writePwsh("cli-mod-shell-probe", writer);
     } else if (std.mem.eql(u8, argv[1], "complete") or std.mem.eql(u8, argv[1], cli.shell.endpoint)) {
         if (argv.len < 3) return error.InvalidFixtureInvocation;
         const native = std.mem.eql(u8, argv[1], cli.shell.endpoint);
@@ -49,6 +51,42 @@ pub fn main(init: std.process.Init) !void {
         }
         if (native and std.mem.eql(u8, prefix, "Testbadutf8")) {
             try writer.writeAll("Testbadutf8-candidate\tfirst\nTestbadutf8-bad\t\xff\n");
+            try writer.flush();
+            return;
+        }
+        if (native and std.mem.eql(u8, prefix, "Teststall")) {
+            try writer.writeAll("Teststall-candidate\tfirst\n");
+            try writer.flush();
+            try std.Io.sleep(init.io, .fromSeconds(15), .awake);
+            return;
+        }
+        if (native and std.mem.eql(u8, prefix, "Teststderr")) {
+            var stderr_buffer: [4096]u8 = undefined;
+            var stderr = std.Io.File.stderr().writer(init.io, &stderr_buffer);
+            const block: [4096]u8 = @splat('e');
+            for (0..64) |_| try stderr.interface.writeAll(&block);
+            try stderr.interface.flush();
+            try writer.writeAll("Teststderr-candidate\tDrained stderr\n");
+            try writer.flush();
+            return;
+        }
+        if (native and std.mem.eql(u8, prefix, "Testsmart")) {
+            var records: cli.shell.Records = .{ .writer = writer };
+            try records.write("Testsmart ’quote‘", "Smart quotes");
+            try writer.flush();
+            return;
+        }
+        if (native and std.mem.eql(u8, prefix, "Teststop")) {
+            var records: cli.shell.Records = .{ .writer = writer };
+            try records.write("--%", "Stop parsing");
+            try records.write("Teststop-candidate", "Ordinary candidate");
+            try writer.flush();
+            return;
+        }
+        if (native and std.mem.eql(u8, prefix, "Testcwd")) {
+            const cwd = try std.process.currentPathAlloc(init.io, init.arena.allocator());
+            var records: cli.shell.Records = .{ .writer = writer };
+            try records.write("Testcwd-candidate", cwd);
             try writer.flush();
             return;
         }
