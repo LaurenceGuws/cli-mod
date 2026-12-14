@@ -132,6 +132,7 @@ pub const Code = enum {
     unexpected_argument,
     missing_option,
     unexpected_delimiter,
+    positional_order,
 };
 
 /// The immutable declaration associated with an admitted or unfinished value.
@@ -176,6 +177,9 @@ pub fn Grammar(comptime Action: type) type {
             literal_arguments: bool = false,
             /// Reject a group invocation without a selected child.
             require_child: bool = false,
+            /// Leaf command requires positional arguments before options.
+            /// After any option is admitted, no further positionals are accepted.
+            positionals_first: bool = false,
 
             /// Effective root version spellings (call on the root declaration).
             pub fn versionOptions(self: Command) []const []const u8 {
@@ -490,7 +494,7 @@ pub fn Grammar(comptime Action: type) type {
                             collect.add(.{ .spelling = .{ .word = spelling }, .description = "Show the version" });
                         }
                     }
-                    if (!command.literal_arguments and state.scope.current().action != null and delimiterAllowed(state.scope.current(), state.bindings.len) and
+                    if (!command.literal_arguments and (!command.positionals_first or requiredPositionalsPresent(command, state.positional_count)) and state.scope.current().action != null and delimiterAllowed(state.scope.current(), state.bindings.len) and
                         (state.scope.current().forward or positionalAt(state.scope.current(), state.positional_count) != null))
                     {
                         collect.add(.{ .spelling = .{ .word = "--" }, .description = "End option parsing" });
@@ -499,6 +503,7 @@ pub fn Grammar(comptime Action: type) type {
             }
             if (!state.help_path and state.scope.current().action != null) {
                 if (positionalAt(state.scope.current(), state.positional_count)) |argument| {
+                    if (command.positionals_first and hasOption(state.bindings)) return finishCompletion(result, &collect);
                     // A partial minus is useful for signed coordinates and literal text.
                     if (state.literal or command.literal_arguments or prefix.len == 0 or prefix[0] != '-' or
                         (state.scope.current().delimiter != .leading and
@@ -548,8 +553,25 @@ pub fn Grammar(comptime Action: type) type {
         }
 
         fn optionAvailable(state: ScanState, option: *const Option) bool {
-            return countOption(state.bindings, option.name) < option.max_occurrences and
+            return (!state.scope.current().positionals_first or requiredPositionalsPresent(state.scope.current(), state.positional_count)) and
+                countOption(state.bindings, option.name) < option.max_occurrences and
                 conflict(state.scope, state.bindings, option.name) == null;
+        }
+
+        fn requiredPositionalsPresent(command: *const Command, count: usize) bool {
+            var remaining = count;
+            for (command.arguments) |argument| {
+                if (argument.min > remaining) return false;
+                remaining -= argument.min;
+            }
+            return true;
+        }
+
+        fn hasOption(bindings: []const Binding) bool {
+            for (bindings) |binding| {
+                if (binding.source == .option) return true;
+            }
+            return false;
         }
 
         fn scan(
@@ -619,7 +641,9 @@ pub fn Grammar(comptime Action: type) type {
                 const word = argv[at];
                 const command = scope.current();
                 if (!literal and !command.literal_arguments and eq(word, "--")) {
-                    if (command.action == null or !delimiterAllowed(command, used)) {
+                    if (command.action == null or !delimiterAllowed(command, used) or
+                        (command.positionals_first and !requiredPositionalsPresent(command, positional_count)))
+                    {
                         return .{ .failure = fail(scope, .unexpected_delimiter, at, null) };
                     }
                     if (command.forward) {
@@ -644,6 +668,9 @@ pub fn Grammar(comptime Action: type) type {
                 else
                     false;
                 if (!literal and !command.literal_arguments and word.len != 0 and word[0] == '-' and !negative and (word.len > 1 or command.delimiter == .leading)) {
+                    if (command.positionals_first and !requiredPositionalsPresent(command, positional_count)) {
+                        return .{ .failure = fail(scope, .positional_order, at, null) };
+                    }
                     const equals = std.mem.indexOfScalar(u8, word, '=');
                     const spelling = word[0 .. equals orelse word.len];
                     const spec = findOption(&scope, spelling) orelse
@@ -699,6 +726,9 @@ pub fn Grammar(comptime Action: type) type {
                     }
                 }
                 if (command.action == null) return .{ .failure = fail(scope, .unknown_command, at, null) };
+                if (command.positionals_first and hasOption(scratch[0..used])) {
+                    return .{ .failure = fail(scope, .positional_order, at, null) };
+                }
                 const spec = positional orelse return .{ .failure = fail(scope, .unexpected_argument, at, null) };
                 const value = convertSource(.{ .argument = spec }, word) orelse
                     return .{ .failure = fail(scope, .invalid_value, at, spec.name) };
@@ -796,6 +826,18 @@ pub fn Grammar(comptime Action: type) type {
                 for (parents) |parent| {
                     for (parent.options) |option| {
                         if (option.inherited) @compileError("literal CLI arguments cannot inherit options");
+                    }
+                }
+            }
+            if (node.positionals_first) {
+                if (node.action == null or node.children.len != 0 or node.literal_arguments or node.arguments.len == 0 or
+                    (node.delimiter != .forbidden and !node.forward))
+                {
+                    @compileError("invalid CLI positional-first policy");
+                }
+                for (parents) |parent| {
+                    for (parent.options) |option| {
+                        if (option.inherited) @compileError("positional-first CLI cannot inherit options");
                     }
                 }
             }

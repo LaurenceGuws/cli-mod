@@ -13,7 +13,7 @@ The initial parser supports nested commands and aliases, executable command
 groups, inherited options, flags, text and decimal integers, required options,
 bounded positional arguments, closed text choices, enum-derived choices,
 constant option defaults, bounded repeated options, configurable root version
-spellings, literal positional scopes and required children, strict token
+spellings, literal and ordered positional scopes and required children, strict token
 admission policies, explicit option
 conflicts and dependencies, offline help/version selection, exact argv
 forwarding and structured syntax failures. Compile-time checks reject ambiguous

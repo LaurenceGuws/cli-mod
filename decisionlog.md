@@ -249,3 +249,13 @@ Expose both nondefault policies in discovery; keep existing default
 schemas unchanged. Add a directories-only path provider policy before
 capacity accounting. Product-specific app matching and launching remain
 outside the module.
+
+## D0017 | 2026-12-14 | Positional-first admission
+
+Workstream's existing strict position-before-options contract is a real
+consumer requirement, particularly for destructive commands. Add an
+opt-in leaf command policy requiring minimum positional arguments before
+options and forbidding positionals after options. Parser, completion,
+generated usage and discovery share that declaration. Keep explicit
+forwarding compatible and preserve existing defaults. Do not encode
+Workstream's domain-specific mutation preconditions in the library.

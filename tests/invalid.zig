@@ -141,6 +141,7 @@ const root: G.Command = switch (scenario) {
         } },
     } },
     35 => .{ .name = "app", .description = "App", .action = .run, .require_child = true },
+    36 => .{ .name = "app", .description = "App", .action = .run, .positionals_first = true },
     else => @compileError("unknown negative test scenario"),
 };
 

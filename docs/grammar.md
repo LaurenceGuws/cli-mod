@@ -77,6 +77,17 @@ fields in the v1 command record. Absent fields mean false. Completion
 honors child precedence and literal admission; dynamic values must not
 select a child or root offline request when inserted.
 
+A leaf command with `positionals_first=true` requires its minimum positional
+arguments before any option. Once an option is admitted, no further
+positional token is accepted, including optional positionals. Completion
+withholds premature option candidates and suppresses positional candidates
+after an option. Help usage prints positional arguments before options;
+the v1 command record includes the optional true-valued field
+`positionals_first`. This policy disallows inherited options, literal
+positional scopes, and literal delimiter mode. Explicit forwarding is
+still supported after required positionals. Domain-specific relationships
+and forwarding requirements remain consumer-owned.
+
 ## Closed choices, defaults and option relations
 
 A text option or positional may specify a nonempty `choices` slice. Each

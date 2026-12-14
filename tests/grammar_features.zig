@@ -352,3 +352,34 @@ test "literal completion respects child and root request precedence" {
     try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"literal_arguments\":true") != null);
     try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"require_child\":true") != null);
 }
+
+const Ordered = cli.Grammar(enum { edit, gc });
+const ordered_root: Ordered.Command = .{
+    .name = "ordered",
+    .description = "Ordered input",
+    .children = &.{
+        .{ .name = "edit", .description = "Edit", .action = .edit, .positionals_first = true, .delimiter = .forbidden, .arguments = &.{.{ .name = "NAME", .description = "Name" }}, .options = &.{.{ .name = "value", .description = "Value", .kind = .text, .value_syntax = .next_literal, .required = true }} },
+        .{ .name = "gc", .description = "Collect", .action = .gc, .positionals_first = true, .delimiter = .forbidden, .arguments = &.{.{ .name = "NAME", .description = "Name", .min = 0 }}, .options = &.{.{ .name = "all", .description = "All" }} },
+    },
+};
+
+test "ordered positionals enforce the same prefix admission and help" {
+    var scratch: [8]cli.Binding = undefined;
+    var candidates: [16]cli.Candidate = undefined;
+    try std.testing.expectEqual(cli.Code.positional_order, Ordered.parse(&ordered_root, &.{ "edit", "--value", "x", "name" }, &scratch, .{}).failure.code);
+    try std.testing.expect(Ordered.parse(&ordered_root, &.{ "edit", "name", "--value", "--help" }, &scratch, .{}) == .invoke);
+    try std.testing.expectEqual(cli.Code.positional_order, Ordered.parse(&ordered_root, &.{ "gc", "--all", "name" }, &scratch, .{}).failure.code);
+    try std.testing.expect(Ordered.parse(&ordered_root, &.{ "gc", "--all" }, &scratch, .{}) == .invoke);
+    const early = Ordered.complete(&ordered_root, &.{"edit"}, "--v", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 0), early.candidates.len);
+    const after = Ordered.complete(&ordered_root, &.{ "gc", "--all" }, "", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expect(after.value == null);
+    const help = Ordered.parse(&ordered_root, &.{ "help", "edit" }, &scratch, .{}).help;
+    var bytes: [4096]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    try Ordered.writeHelp(help, &writer, .plain);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "ordered edit NAME --value TEXT") != null);
+    writer = .fixed(&bytes);
+    try Ordered.writeSchema(&ordered_root, .{}, &writer);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"positionals_first\":true") != null);
+}

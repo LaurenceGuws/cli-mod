@@ -169,6 +169,7 @@ pub fn writeDiagnostic(
         .unexpected_argument => "unexpected argument",
         .missing_option => "missing required option",
         .unexpected_delimiter => "unexpected delimiter",
+        .positional_order => "positional arguments must precede options",
     };
     try w.print(" {s}", .{message});
     if (failure.subject) |subject| {
@@ -220,6 +221,7 @@ fn usage(comptime G: type, scope: G.Scope, w: *Writer, style: Style, group: bool
     const command = scope.current();
     try w.writeAll("  ");
     try path(G, scope, w, style);
+    if (command.positionals_first and !group) try usageArguments(command.arguments, w);
     var optional = false;
     for (scope.path(), 0..) |node, depth| {
         for (node.options) |option| {
@@ -237,15 +239,19 @@ fn usage(comptime G: type, scope: G.Scope, w: *Writer, style: Style, group: bool
         try w.writeAll(" <COMMAND>\n");
         return;
     }
-    for (command.arguments) |argument| {
+    if (!command.positionals_first) try usageArguments(command.arguments, w);
+    if (command.forward) try w.writeAll(" [-- ARGV...]");
+    try w.writeByte('\n');
+}
+
+fn usageArguments(arguments: []const cli.Argument, w: *Writer) Error!void {
+    for (arguments) |argument| {
         try w.writeByte(' ');
         if (argument.min == 0) try w.writeByte('[');
         try w.writeAll(argument.name);
         if (argument.max > 1) try w.writeAll("...");
         if (argument.min == 0) try w.writeByte(']');
     }
-    if (command.forward) try w.writeAll(" [-- ARGV...]");
-    try w.writeByte('\n');
 }
 
 fn valueName(option: cli.Option) []const u8 {
