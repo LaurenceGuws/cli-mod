@@ -166,8 +166,10 @@ produce plain style. Applications may request explicit ANSI independently.
 
 Help aligns graphic-ASCII labels in a fixed description column, moving
 overlong labels to a separate line. UTF-8 descriptions remain intact.
-Terminal-width-dependent paragraph wrapping and Unicode display-column
-measurement are not implemented.
+The existing grammar help layout remains fixed. Independent human output
+primitives and a scalar display-column model are available in
+[terminal presentation](terminal.md); grammar help is not a reflowing
+terminal layout engine.
 
 Diagnostics use the structured parse code, known declaration label, canonical
 scope and zero-based input index (argv without its executable). They never
@@ -530,6 +532,7 @@ its external argument and result transport remains separately qualified.
 ## Deliberately deferred
 
 Path-specific syntax and discovery, additional optional positional shapes,
-configurable version aliases, edit-distance suggestions, general terminal presentation and richer constraint systems
-remain future work. Do not advertise these as implemented or introduce a
+configurable version aliases, edit-distance suggestions, paragraph wrapping,
+full grapheme-aware terminal layout and richer constraint systems remain
+future work. Do not advertise these as implemented or introduce a
 parallel declaration language for them.

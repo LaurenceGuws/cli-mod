@@ -13,7 +13,7 @@ pub fn build(b: *std.Build) void {
     const tests = b.step("test", "Run module and consumer tests");
     const library_tests = b.addTest(.{ .root_module = cli });
     tests.dependOn(&b.addRunArtifact(library_tests).step);
-    for ([_][]const u8{ "tests/consumer.zig", "tests/grammar_features.zig", "tests/introspection.zig" }) |source| {
+    for ([_][]const u8{ "tests/consumer.zig", "tests/grammar_features.zig", "tests/introspection.zig", "tests/terminal.zig" }) |source| {
         const consumer = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(source),
             .target = target,
@@ -109,6 +109,31 @@ pub fn build(b: *std.Build) void {
     pwsh_pty.addArtifactArg(shell_probe);
     pwsh_pty.setCwd(b.path("."));
     b.step("pwsh-test", "Qualify native PowerShell completion and PSReadLine insertion in a private PTY").dependOn(&pwsh_pty.step);
+    const width_test = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/terminal_width.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    tests.dependOn(&b.addRunArtifact(width_test).step);
+    const terminal_probe = b.addExecutable(.{
+        .name = "cli-mod-terminal-probe",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/terminal_probe.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "cli", .module = cli }},
+        }),
+    });
+    const terminal_test = b.addSystemCommand(&.{ "python3", "-B" });
+    terminal_test.addFileArg(b.path("tests/terminal_test.py"));
+    terminal_test.addArtifactArg(terminal_probe);
+    terminal_test.setCwd(b.path("."));
+    const width_check = b.addSystemCommand(&.{ "python3", "-B" });
+    width_check.addFileArg(b.path("tools/generate_width.py"));
+    width_check.addArg("--check");
+    const terminal_gate = b.step("terminal-test", "Qualify generated Unicode data and actual terminal/redirected output");
+    terminal_gate.dependOn(&terminal_test.step);
+    terminal_gate.dependOn(&width_check.step);
     b.default_step.dependOn(tests);
     const format = b.addFmt(.{
         .paths = &.{ b.path("build.zig"), b.path("build.zig.zon"), b.path("src"), b.path("tests") },

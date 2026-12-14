@@ -190,3 +190,25 @@ Qualify a separate JSON consumer that constructs argv from discovered
 paths, aliases, choices and requirements, including inherited options and
 literal forwarding. Retain the existing human help and native completion
 contracts. No product migration or new runtime dependency is implied.
+
+## D0013 | 2026-12-14 | Independent terminal presentation
+
+Expose a small writer-based cli.terminal surface independently of the
+grammar: literal safe text and measurement, scoped tones, aligned
+cells, rectangular tables, key/value records and bounded trees.
+The existing style-selection API shares this implementation without
+changing the grammar help layout or machine output contracts.
+
+Use pinned Unicode 16.0.0 scalar classification derived reproducibly
+from category and East Asian Width properties. Keep generated data and
+its Unicode license, with no Python or foreign runtime dependency.
+Escape malformed UTF-8, controls, format characters, variation selectors
+and isolated marks before human output. Ambiguous width one is explicit;
+do not duplicate a grapheme/shaping engine or claim universal width.
+
+The caller supplies any column budget. Preflight layout shape, width
+and depth before writing; refuse an undersized layout rather than
+silently truncate or select a different presentation. No implicit
+terminal size probe, flushing, screen state, allocation or product
+policy. Qualify real redirected and PTY streams, exact regeneration
+and independent module consumers. No consumer migration is implied.

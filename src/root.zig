@@ -9,14 +9,17 @@ pub const shell = @import("shell.zig");
 /// Optional machine-readable grammar discovery contract.
 pub const introspection = @import("introspection.zig");
 
+/// Independent human output primitives; no grammar or product dependency.
+pub const terminal = @import("terminal.zig");
+
 /// Explicit rendering style; plain output emits no ANSI styling.
-pub const Style = presentation.Style;
+pub const Style = terminal.Style;
 
 /// Select a style from caller-supplied terminal and environment facts.
-pub const autoStyle = presentation.autoStyle;
+pub const autoStyle = terminal.autoStyle;
 
 /// Inspect only the caller-selected stream and environment; never enable terminal modes.
-pub const fileStyle = presentation.fileStyle;
+pub const fileStyle = terminal.fileStyle;
 
 /// Built-in value syntax. Product-specific meaning stays with the caller.
 pub const Kind = enum { flag, text, signed, unsigned };

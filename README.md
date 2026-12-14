@@ -23,8 +23,8 @@ styling and an automatic color policy for a selected stream. The shared partial
 parser provides static completion candidates and typed dynamic-value requests.
 A bounded completion transport and native Bash, Fish, Zsh, Nushell and
 PowerShell adapters are available. Machine-readable grammar discovery is
-available as versioned JSON. General-purpose terminal presentation remains
-future work.
+available as versioned JSON. Independent terminal presentation provides safe
+text, aligned fields, tables, key-value records and trees.
 See [grammar contract](docs/grammar.md) for exact semantics and
 [decision log](decisionlog.md) for the project's direction.
 
@@ -294,6 +294,48 @@ Python 3 as the test driver. It qualifies exact argument and fixture-result
 transport; the five native shell gates are separate. No shell profile
 or installed executable is changed.
 
+## Terminal presentation
+
+The independent `cli.terminal` API does not require a grammar declaration.
+It borrows caller-owned cells and a writer; it neither allocates nor flushes.
+
+```zig
+const term = @import("cli").terminal;
+
+try term.writeTable(writer, &.{
+    .{ .heading = .{ .text = "Job", .tone = .bold } },
+    .{ .heading = .{ .text = "State", .tone = .bold } },
+    .{ .heading = .{ .text = "PID" }, .alignment = .right },
+}, &.{
+    &.{ .{ .text = "home" }, .{ .text = "ready", .tone = .success }, .{ .text = "12345" } },
+    &.{ .{ .text = "kitten" }, .{ .text = "idle" }, .{ .text = "7" } },
+}, .{ .style = .plain, .columns = 80 });
+```
+
+Use `writeFields` for aligned key/value records, `writeTree` for ASCII
+or Unicode trees, `writeAligned` for standalone padded cells, and
+`writeText` or `writeCell` for literal terminal text. Measure with
+`measure`; invalid UTF-8 and controls become visible ASCII escapes.
+The column budget is supplied by the caller; layouts that do not fit
+return an error before writing instead of truncating values.
+
+The existing `Style`, `autoStyle` and `fileStyle` exports now share
+the terminal module's implementation. Automatic style selection keeps
+redirected output plain and respects NO_COLOR and TERM. Explicit ANSI
+decoration never changes the measured width of a cell.
+
+Unicode scalar widths use pinned Unicode 16.0.0 data, including
+wide/fullwidth characters and combining marks. Ambiguous widths are
+one; this is not a grapheme-aware terminal emulator, bidi resolver or
+font-shaping engine. There is no implicit line wrapping or terminal
+size query. Keep machine-readable output on its own writer and schema.
+See [terminal presentation](docs/terminal.md) for the exact policy.
+
+The optional `zig build terminal-test` gate checks generated data
+reproducibility and real terminal versus redirected output. The renderer
+does not need Python or any additional runtime package; the optional
+regeneration gate needs Python with Unicode 16.0.0 data.
+
 ## Development
 
 Requires Zig 0.17.0. There are no third-party package dependencies.
@@ -317,4 +359,5 @@ The package name is `cli_mod`.
 
 ## License
 
-[MIT](LICENSE).
+[MIT](LICENSE). Generated Unicode property data is distributed with the
+[Unicode data license](LICENSES/unicode.txt).

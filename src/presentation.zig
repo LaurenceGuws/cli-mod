@@ -5,32 +5,7 @@ const Writer = std.Io.Writer;
 const Error = Writer.Error;
 const label_width = 24;
 
-/// ANSI styling is explicit; plain output adds no escape sequences.
-pub const Style = enum { plain, ansi };
-
-/// Resolve automatic color from caller-provided facts without reading the host.
-/// Nonempty NO_COLOR, missing/dumb TERM and nonterminal writers select plain.
-pub fn autoStyle(is_terminal: bool, no_color: ?[]const u8, term: ?[]const u8) Style {
-    if (!is_terminal) return .plain;
-    if (no_color) |value| {
-        if (value.len != 0) return .plain;
-    }
-    const terminal = term orelse return .plain;
-    if (terminal.len == 0 or std.mem.eql(u8, terminal, "dumb")) return .plain;
-    return .ansi;
-}
-
-/// Select automatic styling for a caller-selected file without changing its mode.
-/// Redirection, disabled color or a terminal without ANSI support selects plain.
-pub fn fileStyle(
-    file: std.Io.File,
-    io: std.Io,
-    environ: *const std.process.Environ.Map,
-) std.Io.Cancelable!Style {
-    if (autoStyle(true, environ.get("NO_COLOR"), environ.get("TERM")) == .plain) return .plain;
-    if (!try file.isTty(io) or !try file.supportsAnsiEscapeCodes(io)) return .plain;
-    return .ansi;
-}
+const Style = @import("terminal.zig").Style;
 
 /// Render the canonical path and declarations selected by a successful parse.
 /// All output is borrowed; writer failures propagate without retry or flush.
