@@ -19,7 +19,7 @@ Contextual help and human diagnostics write directly to a caller-owned writer.
 They share the parser's declarations and canonical scope, with optional ANSI
 styling and an automatic color policy for a selected stream. The shared partial
 parser provides static completion candidates and typed dynamic-value requests.
-A bounded completion transport and native Bash, Fish and Zsh adapters are available.
+A bounded completion transport and native Bash, Fish, Zsh and Nushell adapters are available.
 Other shell adapters, introspection and general-purpose terminal presentation remain
 future work.
 See [grammar contract](docs/grammar.md) for exact semantics and
@@ -158,10 +158,48 @@ The optional `zig build zsh-test` step qualifies the actual completion
 registration, pager descriptions, exact transport limits and ZLE
 insertion in a private PTY, with Python 3 and no extra packages.
 
+### Nushell completion
+
+Generate a sourceable script with `try cli.shell.writeNu("demo", writer)`.
+It declares a command-specific completer without registering an extern
+signature or modifying the caller's global completer. Source the saved script
+and route the existing external-completion dispatcher to the generated
+function. For a shell without an existing dispatcher, for example:
+
+```nu
+source demo-completion.nu
+$env.config.completions.external.completer = {|place|
+    if $place.command.0? == "demo" {
+        cli-mod complete demo $place
+    } else {
+        null
+    }
+}
+```
+
+If a dispatcher already exists, add the command-specific branch instead of
+replacing unrelated completion behavior. Nushell 0.117.0's native place
+records and structured descriptions are supported. The Unix adapter has
+an explicit Bash dependency for bounded child response capture: Nushell's
+complete collects output before exposing the exit code, and slicing its
+stream can lose that status. The Zig library still has no third-party
+package dependencies.
+
+Complete at the end of the edited token. Later arguments are preserved,
+but Nushell exposes only the text through the cursor, including in inline
+completion. A cursor inside a token can leave its unseen suffix attached
+to the new value; whole-token replacement from that context is not
+qualified. No adapter-side detection of the hidden suffix is claimed.
+
+The optional `zig build nu-test` step checks native completion queries,
+explicit dispatcher composition, ordinary external argv, exact wire bounds
+and real Reedline insertion in a private PTY. It requires Nushell, Bash
+and Python 3. It reports the native mid-token limitation separately.
+
 The optional `zig build shell-test` step runs a non-installed synthetic
 executable through Bash, Fish, Zsh, PowerShell, POSIX sh and Nushell using
 Python 3 as the test driver. It qualifies exact argument and fixture-result
-transport; the native Bash, Fish and Zsh gates are separate. No shell profile
+transport; the native Bash, Fish, Zsh and Nushell gates are separate. No shell profile
 or installed executable is changed.
 
 ## Development

@@ -98,6 +98,15 @@ pub fn writeZsh(program: []const u8, writer: *Writer) (error{InvalidProgram} || 
     try writer.print("compdef '_cli_mod_zsh_complete_v1 {s}' {s}\n", .{ program, program });
 }
 
+/// Generate a sourceable Nushell v1 completer for explicit closure composition.
+/// Does not install an extern signature or change the global completer.
+/// The Unix adapter requires Bash for bounded child response capture.
+pub fn writeNu(program: []const u8, writer: *Writer) (error{InvalidProgram} || Writer.Error)!void {
+    if (!validProgram(program)) return error.InvalidProgram;
+    try writer.writeAll(@embedFile("nu.nu"));
+    try writer.print("def \"cli-mod complete {s}\" [place: record] {{ _cli_mod_nu_complete_v1 \"{s}\" $place }}\n", .{ program, program });
+}
+
 fn validProgram(program: []const u8) bool {
     if (program.len == 0 or !std.ascii.isAlphanumeric(program[0])) return false;
     for (program) |byte| {

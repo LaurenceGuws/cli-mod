@@ -107,3 +107,23 @@ a pipeline. Refuse nonempty native suffixes under COMPLETE_IN_WORD rather
 than inventing replacement semantics. Earlier command segments and the
 native shell's independent expansion widgets remain outside this contract.
 No profile or consumer is migrated.
+
+## D0009 | 2026-12-14 | Nushell native completion composition
+
+Reuse completion wire v1 with the installed Nushell 0.117 place record.
+Generate a named command-specific function, not an extern declaration:
+the latter changed attached quoted external argv in native probes.
+Leave the external completer dispatcher under user ownership. Native
+suggestion descriptions and literal insertion syntax are structured data.
+
+The optional Unix adapter explicitly uses Bash for bounded response
+capture. Native complete collects the stream before status is available;
+native bounded slicing lost the status in probes. Use a fixed script with
+literal argv, disabled startup files, a byte read bound, and pipefail.
+No new library dependency or consumer executable is required.
+
+Qualify at the end of the edited token, including an earlier argument
+with later argv retained. Nushell exposes only the prefix even inline;
+a hidden intra-token suffix may remain after insertion. This is a
+known native limitation, not a claimed rejection or qualified case.
+No profile, global dispatcher, installed software or consumer is changed.

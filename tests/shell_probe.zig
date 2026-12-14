@@ -20,6 +20,8 @@ pub fn main(init: std.process.Init) !void {
         try cli.shell.writeFish("cli-mod-shell-probe", writer);
     } else if (std.mem.eql(u8, argv[1], "zsh-script")) {
         try cli.shell.writeZsh("cli-mod-shell-probe", writer);
+    } else if (std.mem.eql(u8, argv[1], "nu-script")) {
+        try cli.shell.writeNu("cli-mod-shell-probe", writer);
     } else if (std.mem.eql(u8, argv[1], "complete") or std.mem.eql(u8, argv[1], cli.shell.endpoint)) {
         if (argv.len < 3) return error.InvalidFixtureInvocation;
         const native = std.mem.eql(u8, argv[1], cli.shell.endpoint);
@@ -42,6 +44,11 @@ pub fn main(init: std.process.Init) !void {
         }
         if (native and std.mem.eql(u8, prefix, "Testnul")) {
             try writer.writeAll("Testnul-candidate\tfirst\n\x00");
+            try writer.flush();
+            return;
+        }
+        if (native and std.mem.eql(u8, prefix, "Testbadutf8")) {
+            try writer.writeAll("Testbadutf8-candidate\tfirst\nTestbadutf8-bad\t\xff\n");
             try writer.flush();
             return;
         }

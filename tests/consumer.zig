@@ -693,3 +693,15 @@ test "Zsh registration accepts only literal executable names" {
     try cli.shell.writeZsh("my-cli.v1", &writer);
     try std.testing.expect(std.mem.endsWith(u8, writer.buffered(), "compdef '_cli_mod_zsh_complete_v1 my-cli.v1' my-cli.v1\n"));
 }
+
+test "Nushell generation accepts only literal executable names" {
+    var bytes: [8192]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    for ([_][]const u8{ "", "-unsafe", "some name", "cmd;echo", "cmd$(x)", "../cmd", "a/b", "a\nb" }) |invalid| {
+        try std.testing.expectError(error.InvalidProgram, cli.shell.writeNu(invalid, &writer));
+    }
+    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
+    try cli.shell.writeNu("my-cli.v1", &writer);
+    try std.testing.expect(std.mem.endsWith(u8, writer.buffered(), "def \"cli-mod complete my-cli.v1\" [place: record] { _cli_mod_nu_complete_v1 \"my-cli.v1\" $place }\n"));
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "extern my-cli.v1") == null);
+}
