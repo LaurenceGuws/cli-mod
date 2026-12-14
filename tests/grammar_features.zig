@@ -222,3 +222,69 @@ test "help and diagnostic render the same choices defaults repetitions and const
     try G.writeDiagnostic(parse(&.{ "run", "--stdout", "--file=secret" }, &scratch).failure, &writer, .plain);
     try std.testing.expectEqualStrings("error: conflicting options --file and --stdout (argv[2])\n  See: demo run --help\n", writer.buffered());
 }
+
+const Strict = cli.Grammar(enum { check, scan, version });
+const strict_root: Strict.Command = .{
+    .name = "audit",
+    .description = "Audit source",
+    .version_options = &.{ "-v", "--version" },
+    .children = &.{
+        .{ .name = "check", .description = "Check", .action = .check, .delimiter = .forbidden, .help_standalone = true, .options = &.{
+            .{ .name = "verbose", .short = 'v', .description = "Verbose" },
+            .{ .name = "config", .description = "Config", .kind = .text, .value_syntax = .next_literal },
+        } },
+        .{ .name = "scan", .description = "Scan", .action = .scan, .delimiter = .leading, .help_standalone = true, .arguments = &.{
+            .{ .name = "PATH", .description = "Path", .max = std.math.maxInt(usize) },
+        } },
+        .{ .name = "version", .description = "Version", .action = .version, .delimiter = .forbidden },
+    },
+};
+
+test "scoped version options and literal-next values preserve distinct command syntax" {
+    var scratch: [16]cli.Binding = undefined;
+    try std.testing.expect(Strict.parse(&strict_root, &.{"-v"}, &scratch, .{}) == .version);
+    try std.testing.expectEqual(Strict.parse(&strict_root, &.{"-V"}, &scratch, .{}).failure.code, .unknown_option);
+    try std.testing.expectEqualStrings("version", Strict.parse(&strict_root, &.{ "-v", "--help" }, &scratch, .{}).help.current().name);
+    try std.testing.expectEqualStrings("version", Strict.parse(&strict_root, &.{ "help", "version" }, &scratch, .{}).help.current().name);
+    try std.testing.expect(Strict.parse(&strict_root, &.{"version"}, &scratch, .{}) == .invoke);
+    try std.testing.expect(Strict.parse(&strict_root, &.{ "check", "-v" }, &scratch, .{}).invoke.option("verbose").? == .flag);
+    try std.testing.expectEqualStrings("--help", Strict.parse(&strict_root, &.{ "check", "--config", "--help" }, &scratch, .{}).invoke.option("config").?.text);
+    try std.testing.expectEqualStrings("--", Strict.parse(&strict_root, &.{ "check", "--config", "--" }, &scratch, .{}).invoke.option("config").?.text);
+    try std.testing.expectEqual(cli.Code.unexpected_value, Strict.parse(&strict_root, &.{ "check", "--config=path" }, &scratch, .{}).failure.code);
+    try std.testing.expectEqual(cli.Code.unexpected_argument, Strict.parse(&strict_root, &.{ "check", "-v", "--help" }, &scratch, .{}).failure.code);
+    try std.testing.expectEqual(cli.Code.unexpected_delimiter, Strict.parse(&strict_root, &.{ "check", "--" }, &scratch, .{}).failure.code);
+    try std.testing.expectEqual(cli.Code.unexpected_delimiter, Strict.parse(&strict_root, &.{ "scan", "a", "--", "b" }, &scratch, .{}).failure.code);
+    try std.testing.expectEqual(cli.Code.unknown_option, Strict.parse(&strict_root, &.{ "scan", "-" }, &scratch, .{}).failure.code);
+    try std.testing.expectEqual(cli.Code.unknown_option, Strict.parse(&strict_root, &.{ "scan", "-2" }, &scratch, .{}).failure.code);
+    const literal = Strict.parse(&strict_root, &.{ "scan", "--", "--help", "-", "--" }, &scratch, .{}).invoke;
+    try std.testing.expectEqualStrings("--help", literal.argument(0).?.text);
+    try std.testing.expectEqualStrings("-", literal.argument(1).?.text);
+    try std.testing.expectEqualStrings("--", literal.argument(2).?.text);
+}
+
+test "strict completion and introspection expose the same syntax policies" {
+    var scratch: [16]cli.Binding = undefined;
+    var candidates: [16]cli.Candidate = undefined;
+    const next = Strict.complete(&strict_root, &.{ "check", "--config" }, "-", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expect(next.value.?.accepts(next.scope, "--help"));
+    try std.testing.expect(Strict.complete(&strict_root, &.{"check"}, "--config=", &scratch, &candidates, .{}).suggestions.value == null);
+    const after = Strict.complete(&strict_root, &.{ "scan", "a" }, "-", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 0), after.candidates.len);
+    try std.testing.expect(after.value == null);
+    const scan = Strict.complete(&strict_root, &.{"scan"}, "", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expect(!scan.value.?.accepts(scan.scope, "-"));
+    const literal = Strict.complete(&strict_root, &.{ "scan", "--" }, "-", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expect(literal.value.?.accepts(literal.scope, "-"));
+    const help = Strict.complete(&strict_root, &.{"-v"}, "--h", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 1), help.candidates.len);
+
+    var bytes: [8192]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    try Strict.writeSchema(&strict_root, .{}, &writer);
+    for ([_][]const u8{
+        "\"version_options\":[\"-v\",\"--version\"]",
+        "\"delimiter_policy\":\"leading\"",
+        "\"help_standalone\":true",
+        "\"value_syntax\":\"next_literal\"",
+    }) |part| try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), part) != null);
+}

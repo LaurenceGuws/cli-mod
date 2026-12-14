@@ -12,7 +12,8 @@ semantic validation, execution, output schemas and exit status policy.
 The initial parser supports nested commands and aliases, executable command
 groups, inherited options, flags, text and decimal integers, required options,
 bounded positional arguments, closed text choices, enum-derived choices,
-constant option defaults, bounded repeated options, explicit option
+constant option defaults, bounded repeated options, configurable root version
+spellings and strict token admission policies, explicit option
 conflicts and dependencies, offline help/version selection, exact argv
 forwarding and structured syntax failures. Compile-time checks reject ambiguous
 or malformed declarations. Parsing does not allocate or perform I/O.

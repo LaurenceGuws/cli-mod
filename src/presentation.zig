@@ -60,6 +60,8 @@ pub fn writeHelp(
             try writeChoices(w, argument.choices);
             if (argument.min == 0 and argument.max == 1) {
                 try w.writeAll("; optional");
+            } else if (argument.max == std.math.maxInt(usize)) {
+                try w.print("; at least {d} values", .{argument.min});
             } else if (argument.min != 1 or argument.max != 1) {
                 try w.print("; {d} to {d} values", .{ argument.min, argument.max });
             }
@@ -75,7 +77,20 @@ pub fn writeHelp(
         }
     }
     try simpleRow(w, style, "-h, --help", "Show this help");
-    if (scope.len == 1) try simpleRow(w, style, "-V, --version", "Show the version");
+    if (scope.len == 1 and command.versionOptions().len != 0) {
+        try beginLabel(w, style);
+        var width: usize = 0;
+        for (command.versionOptions(), 0..) |spelling, i| {
+            if (i != 0) {
+                try w.writeAll(", ");
+                width += 2;
+            }
+            try w.writeAll(spelling);
+            width += spelling.len;
+        }
+        try endLabel(w, style, width);
+        try w.writeAll("Show the version\n");
+    }
 
     var has_relations = false;
     for (scope.path()) |node| {
@@ -105,8 +120,11 @@ pub fn writeHelp(
     }
     if (command.forward) {
         try w.writeAll("\nArguments after -- are forwarded unchanged.\n");
-    } else if (command.arguments.len != 0) {
-        try w.writeAll("\nUse -- before literal positional arguments that begin with a dash.\n");
+    } else if (command.arguments.len != 0 and command.delimiter != .forbidden) {
+        try w.writeAll(if (command.delimiter == .leading)
+            "\nUse -- immediately after the command before dash-prefixed positional arguments.\n"
+        else
+            "\nUse -- before literal positional arguments that begin with a dash.\n");
         if (command.children.len != 0) {
             try w.writeAll("Use -- to bypass subcommand matching.\n");
         }
@@ -261,6 +279,7 @@ fn optionRow(w: *Writer, style: Style, option: cli.Option, inherited: bool) Erro
     }
     try endLabel(w, style, width);
     try w.writeAll(option.description);
+    if (option.value_syntax == .next_literal) try w.writeAll("; separate literal value");
     try writeChoices(w, option.choices);
     if (option.max_occurrences > 1) try w.print("; up to {d} occurrences", .{option.max_occurrences});
     if (option.default_value) |value| {

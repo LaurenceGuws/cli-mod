@@ -212,3 +212,16 @@ silently truncate or select a different presentation. No implicit
 terminal size probe, flushing, screen state, allocation or product
 policy. Qualify real redirected and PTY streams, exact regeneration
 and independent module consumers. No consumer migration is implied.
+
+## D0014 | 2026-12-14 | Consumer-driven strict grammar policies
+
+The first Zig Audit integration requires its existing root -v/version
+aliases, descendant -v verbosity, literal separate config path values,
+standalone help and leading-only scan delimiter. Extend the common
+grammar rather than preserve a second product parser. Existing defaults
+remain unchanged. Explicit version commands supply alias help topics.
+Declare strict delimiter/help and literal-next value policies in parser,
+help and completion. Discovery v1 exposes additive optional fields for
+nondefault policies and actual root version spellings. Existing default
+schema snapshots remain byte-exact. No product-specific actions enter
+the library.

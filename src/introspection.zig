@@ -32,7 +32,7 @@ pub fn write(
     try json.write(.{
         .help_command = "help",
         .help_options = [_][]const u8{ "-h", "--help" },
-        .version_options = [_][]const u8{ "-V", "--version" },
+        .version_options = root.versionOptions(),
         .delimiter = "--",
         .long_option_prefix = "--",
         .short_option_prefix = "-",
@@ -64,6 +64,14 @@ fn command(comptime G: type, node: *const G.Command, path: *[8][]const u8, depth
     try json.write(node.action != null);
     try json.objectField("forward");
     try json.write(node.forward);
+    if (node.delimiter != .anywhere) {
+        try json.objectField("delimiter_policy");
+        try json.write(@tagName(node.delimiter));
+    }
+    if (node.help_standalone) {
+        try json.objectField("help_standalone");
+        try json.write(true);
+    }
     try json.objectField("examples");
     try json.write(node.examples);
     try json.objectField("options");
@@ -93,6 +101,10 @@ fn command(comptime G: type, node: *const G.Command, path: *[8][]const u8, depth
         try json.write(option.max_occurrences);
         try json.objectField("choices");
         try choices(option.choices, json);
+        if (option.value_syntax != .standard) {
+            try json.objectField("value_syntax");
+            try json.write(@tagName(option.value_syntax));
+        }
         try json.objectField("default_value");
         if (option.default_value) |value| {
             std.debug.assert(value != .flag);

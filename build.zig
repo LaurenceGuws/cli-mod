@@ -48,6 +48,13 @@ pub fn build(b: *std.Build) void {
         "required CLI options cannot conflict",
         "duplicate CLI option relation",
         "CLI enum choices require at least one named tag",
+        "invalid CLI version option",
+        "duplicate CLI version option",
+        "CLI root option collides with version option",
+        "version options belong to the CLI root",
+        "CLI flag cannot select value syntax",
+        "CLI forwarding requires a delimiter",
+        "CLI version topic must be a canonical executable leaf without inputs",
     };
     for (invalid_cases, 0..) |message, index| {
         const scenario = b.addOptions();

@@ -64,6 +64,15 @@ pub const Relation = struct {
     other: []const u8,
 };
 
+/// Option value token admission. Literal-next mode consumes one exact separate token.
+pub const ValueSyntax = enum { standard, next_literal };
+
+/// Delimiter placement and dash-prefixed positional admission.
+pub const Delimiter = enum { anywhere, leading, forbidden };
+
+/// Default standalone root version spellings.
+pub const default_version_options: []const []const u8 = &.{ "-V", "--version" };
+
 /// One option. Inherited options remain visible in descendant commands.
 pub const Option = struct {
     name: []const u8,
@@ -80,6 +89,8 @@ pub const Option = struct {
     choices: []const Choice = &.{},
     /// Constant fallback for an optional single-valued option, not a supplied binding.
     default_value: ?Value = null,
+    /// Literal-next mode is valid only for a valued option.
+    value_syntax: ValueSyntax = .standard,
 };
 
 /// A positional slot. Only the final slot may be optional or repeated.
@@ -150,6 +161,17 @@ pub fn Grammar(comptime Action: type) type {
             examples: []const []const u8 = &.{},
             /// Applies in this scope and all descendants; names must be visible here.
             relations: []const Relation = &.{},
+            /// Optional root-only override of standalone version option spellings.
+            version_options: ?[]const []const u8 = null,
+            /// Restrict the delimiter to before any explicit input, or forbid it.
+            delimiter: Delimiter = .anywhere,
+            /// Help is available only before any explicit inputs in this scope.
+            help_standalone: bool = false,
+
+            /// Effective root version spellings (call on the root declaration).
+            pub fn versionOptions(self: Command) []const []const u8 {
+                return self.version_options orelse default_version_options;
+            }
         };
 
         /// Canonical resolved path, including the program root.
@@ -259,10 +281,16 @@ pub fn Grammar(comptime Action: type) type {
                 };
                 if (value.len > self.max_bytes or std.mem.indexOfScalar(u8, value, 0) != null) return false;
                 if (convertSource(self.source, value) == null) return false;
-                if (!self.literal and self.attachment.len == 0 and value.len > 1 and
-                    value[0] == '-' and !(kind == .signed and isDecimal(value, true))) return false;
+                const literal_next = switch (self.source) {
+                    .option => |spec| spec.value_syntax == .next_literal,
+                    .argument => false,
+                };
+                const strict_positional = self.source == .argument and scope.current().delimiter == .leading;
+                if (!self.literal and !literal_next and self.attachment.len == 0 and value.len != 0 and
+                    value[0] == '-' and (strict_positional or
+                    (value.len > 1 and !(kind == .signed and isDecimal(value, true))))) return false;
                 if (self.avoid_children and findChild(scope.current(), value) != null) return false;
-                if (self.avoid_help and eq(value, "help")) return false;
+                if (self.avoid_help and (eq(value, "help") or matchesVersion(scope.path()[0], value))) return false;
                 return true;
             }
 
@@ -301,6 +329,7 @@ pub fn Grammar(comptime Action: type) type {
             forwarded: ?[]const []const u8 = null,
             pending: ?*const Option = null,
             help_path: bool = false,
+            version_alias: bool = false,
             remaining_bytes: usize,
         };
         const ScanResult = union(enum) {
@@ -382,6 +411,11 @@ pub fn Grammar(comptime Action: type) type {
                 .prefix = prefix,
                 .max_bytes = state.remaining_bytes,
             };
+            if (state.version_alias) {
+                collect.add(.{ .spelling = .{ .long = "help" }, .description = "Show this help" });
+                collect.add(.{ .spelling = .{ .short = 'h' }, .description = "Show this help" });
+                return finishCompletion(result, &collect);
+            }
             if (state.forwarded) |tail| {
                 result.forwarded = tail;
                 return .{ .suggestions = result };
@@ -395,7 +429,7 @@ pub fn Grammar(comptime Action: type) type {
             {
                 if (std.mem.indexOfScalar(u8, prefix, '=')) |offset| {
                     if (findOption(&state.scope, prefix[0..offset])) |option| {
-                        if (option.kind != .flag and optionAvailable(state, option)) {
+                        if (option.kind != .flag and option.value_syntax == .standard and optionAvailable(state, option)) {
                             result.value = .{
                                 .source = .{ .option = option },
                                 .prefix = prefix[offset + 1 ..],
@@ -431,14 +465,17 @@ pub fn Grammar(comptime Action: type) type {
                             }
                         }
                     }
-                    collect.add(.{ .spelling = .{ .long = "help" }, .description = "Show this help" });
-                    collect.add(.{ .spelling = .{ .short = 'h' }, .description = "Show this help" });
+                    if (!state.scope.current().help_standalone or state.bindings.len == 0) {
+                        collect.add(.{ .spelling = .{ .long = "help" }, .description = "Show this help" });
+                        collect.add(.{ .spelling = .{ .short = 'h' }, .description = "Show this help" });
+                    }
                     if (argv.len == 0) {
                         collect.add(.{ .spelling = .{ .word = "help" }, .description = "Show command help" });
-                        collect.add(.{ .spelling = .{ .long = "version" }, .description = "Show the version" });
-                        collect.add(.{ .spelling = .{ .short = 'V' }, .description = "Show the version" });
+                        for (root.versionOptions()) |spelling| {
+                            collect.add(.{ .spelling = .{ .word = spelling }, .description = "Show the version" });
+                        }
                     }
-                    if (state.scope.current().action != null and
+                    if (state.scope.current().action != null and delimiterAllowed(state.scope.current(), state.bindings.len) and
                         (state.scope.current().forward or positionalAt(state.scope.current(), state.positional_count) != null))
                     {
                         collect.add(.{ .spelling = .{ .word = "--" }, .description = "End option parsing" });
@@ -449,7 +486,8 @@ pub fn Grammar(comptime Action: type) type {
                 if (positionalAt(state.scope.current(), state.positional_count)) |argument| {
                     // A partial minus is useful for signed coordinates and literal text.
                     if (state.literal or prefix.len == 0 or prefix[0] != '-' or
-                        (prefix.len == 1) or (argument.kind == .signed and isDecimal(prefix, true)))
+                        (state.scope.current().delimiter != .leading and
+                            (prefix.len == 1 or (argument.kind == .signed and isDecimal(prefix, true)))))
                     {
                         result.value = .{
                             .source = .{ .argument = argument },
@@ -519,8 +557,24 @@ pub fn Grammar(comptime Action: type) type {
             if (prefix) |word| {
                 if (word.len > remaining) return .{ .failure = fail(scope, .too_many_bytes, argv.len, null) };
             }
-            if (argv.len == 1 and (eq(argv[0], "--version") or eq(argv[0], "-V"))) {
-                return .{ .version = scope };
+            if (argv.len != 0 and matchesVersion(root, argv[0])) {
+                if (argv.len == 1) {
+                    if (prefix != null) {
+                        if (findChild(root, "version")) |child| {
+                            scope.nodes[scope.len] = child;
+                            scope.len += 1;
+                            return .{ .state = .{ .scope = scope, .bindings = scratch[0..0], .version_alias = true, .remaining_bytes = remaining } };
+                        }
+                    }
+                    return .{ .version = scope };
+                }
+                // An explicit version command supplies the help topic for its root aliases.
+                if (findChild(root, "version")) |child| {
+                    scope.nodes[scope.len] = child;
+                    scope.len += 1;
+                    if (argv.len == 2 and isHelp(argv[1])) return .{ .help = scope };
+                    return .{ .failure = fail(scope, .unexpected_argument, 1, null) };
+                }
             }
             if (argv.len != 0 and eq(argv[0], "help")) {
                 for (argv[1..], 1..) |word, index| {
@@ -547,7 +601,7 @@ pub fn Grammar(comptime Action: type) type {
                 const word = argv[at];
                 const command = scope.current();
                 if (!literal and eq(word, "--")) {
-                    if (command.action == null) {
+                    if (command.action == null or !delimiterAllowed(command, used)) {
                         return .{ .failure = fail(scope, .unexpected_delimiter, at, null) };
                     }
                     if (command.forward) {
@@ -557,7 +611,10 @@ pub fn Grammar(comptime Action: type) type {
                     literal = true;
                     continue;
                 }
-                if (!literal and (eq(word, "-h") or eq(word, "--help"))) {
+                if (!literal and isHelp(word)) {
+                    if (command.help_standalone and used != 0) {
+                        return .{ .failure = fail(scope, .unexpected_argument, at, null) };
+                    }
                     if (at + 1 != argv.len) {
                         return .{ .failure = fail(scope, .unexpected_argument, at + 1, null) };
                     }
@@ -565,10 +622,10 @@ pub fn Grammar(comptime Action: type) type {
                 }
                 const positional = positionalAt(command, positional_count);
                 const negative = if (positional) |spec|
-                    spec.kind == .signed and isDecimal(word, true)
+                    command.delimiter != .leading and spec.kind == .signed and isDecimal(word, true)
                 else
                     false;
-                if (!literal and word.len > 1 and word[0] == '-' and !negative) {
+                if (!literal and word.len != 0 and word[0] == '-' and !negative and (word.len > 1 or command.delimiter == .leading)) {
                     const equals = std.mem.indexOfScalar(u8, word, '=');
                     const spelling = word[0 .. equals orelse word.len];
                     const spec = findOption(&scope, spelling) orelse
@@ -579,6 +636,9 @@ pub fn Grammar(comptime Action: type) type {
                     }
                     if (conflict(scope, scratch[0..used], spec.name)) |relation| {
                         return .{ .failure = relationFailure(scope, .conflicting_options, at, relation) };
+                    }
+                    if (equals != null and spec.value_syntax == .next_literal) {
+                        return .{ .failure = fail(scope, .unexpected_value, at, spec.name) };
                     }
                     const option_index = at;
                     const value: Value = if (spec.kind == .flag) blk: {
@@ -594,7 +654,7 @@ pub fn Grammar(comptime Action: type) type {
                                 return .{ .failure = fail(scope, .missing_value, at, spec.name) };
                             }
                             const candidate = argv[at + 1];
-                            if (candidate.len > 1 and candidate[0] == '-' and
+                            if (spec.value_syntax == .standard and candidate.len > 1 and candidate[0] == '-' and
                                 !(spec.kind == .signed and isDecimal(candidate, true)))
                             {
                                 return .{ .failure = fail(scope, .missing_value, at, spec.name) };
@@ -708,6 +768,23 @@ pub fn Grammar(comptime Action: type) type {
                 if (!validPresentationText(example)) @compileError("invalid CLI example");
             }
             if (node.action == null and node.children.len == 0) @compileError("empty CLI command");
+            if (node.version_options != null and parents.len != 0) @compileError("version options belong to the CLI root");
+            if (node.forward and node.delimiter == .forbidden) @compileError("CLI forwarding requires a delimiter");
+            if (parents.len == 0) {
+                for (node.versionOptions(), 0..) |spelling, i| {
+                    if (!validVersionOption(spelling)) @compileError("invalid CLI version option");
+                    for (node.versionOptions()[0..i]) |previous| {
+                        if (eq(spelling, previous)) @compileError("duplicate CLI version option");
+                    }
+                }
+                if (findChild(node, "version")) |child| {
+                    if (child.name.len != "version".len or !eq(child.name, "version") or
+                        child.action == null or child.children.len != 0 or child.arguments.len != 0 or child.options.len != 0 or child.forward)
+                    {
+                        @compileError("CLI version topic must be a canonical executable leaf without inputs");
+                    }
+                }
+            }
             if (node.action == null and (node.arguments.len != 0 or node.forward)) {
                 @compileError("non-executable CLI group cannot accept arguments");
             }
@@ -718,10 +795,20 @@ pub fn Grammar(comptime Action: type) type {
                 }
             }
             for (node.options, 0..) |spec, i| {
-                if (!validName(spec.name) or !validPresentationText(spec.description)) {
+                if (!validName(spec.name) or eq(spec.name, "version") or !validPresentationText(spec.description)) {
                     @compileError("invalid CLI option declaration");
                 }
                 validateChoices(spec.kind, spec.choices);
+                if (spec.kind == .flag and spec.value_syntax != .standard) @compileError("CLI flag cannot select value syntax");
+                if (parents.len == 0) {
+                    for (node.versionOptions()) |spelling| {
+                        if ((spelling.len == 2 and spelling[1] == spec.short) or
+                            (std.mem.startsWith(u8, spelling, "--") and eq(spelling[2..], spec.name)))
+                        {
+                            @compileError("CLI root option collides with version option");
+                        }
+                    }
+                }
                 if (spec.max_occurrences == 0) @compileError("CLI option occurrence limit must be positive");
                 if (spec.default_value) |value| {
                     if (spec.required or spec.max_occurrences != 1 or spec.kind == .flag or
@@ -811,6 +898,21 @@ pub fn Grammar(comptime Action: type) type {
             };
         }
 
+        fn delimiterAllowed(command: *const Command, used: usize) bool {
+            return switch (command.delimiter) {
+                .anywhere => true,
+                .leading => used == 0,
+                .forbidden => false,
+            };
+        }
+
+        fn matchesVersion(root: *const Command, word: []const u8) bool {
+            for (root.versionOptions()) |spelling| {
+                if (eq(spelling, word)) return true;
+            }
+            return false;
+        }
+
         fn commandMatches(command: *const Command, word: []const u8) bool {
             if (eq(command.name, word)) return true;
             for (command.aliases) |alias| {
@@ -864,11 +966,21 @@ fn eq(left: []const u8, right: []const u8) bool {
 
 fn validName(name: []const u8) bool {
     if (name.len == 0 or !std.ascii.isAlphanumeric(name[0])) return false;
-    if (eq(name, "help") or eq(name, "version")) return false;
+    if (eq(name, "help")) return false;
     for (name) |byte| {
         if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_') return false;
     }
     return true;
+}
+
+fn isHelp(word: []const u8) bool {
+    return eq(word, "-h") or eq(word, "--help");
+}
+
+fn validVersionOption(spelling: []const u8) bool {
+    if (isHelp(spelling)) return false;
+    if (spelling.len == 2) return spelling[0] == '-' and std.ascii.isAlphabetic(spelling[1]);
+    return std.mem.startsWith(u8, spelling, "--") and validName(spelling[2..]);
 }
 
 fn validLabel(label: []const u8) bool {

@@ -116,6 +116,21 @@ const root: G.Command = switch (scenario) {
     24 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
         .{ .name = "value", .description = "Value", .kind = .text, .choices = cli.enumChoices(enum(u8) { _ }) },
     } },
+    25 => .{ .name = "app", .description = "App", .action = .run, .version_options = &.{"-h"} },
+    26 => .{ .name = "app", .description = "App", .action = .run, .version_options = &.{ "-v", "-v" } },
+    27 => .{ .name = "app", .description = "App", .action = .run, .version_options = &.{"-v"}, .options = &.{
+        .{ .name = "verbose", .short = 'v', .description = "Verbose" },
+    } },
+    28 => .{ .name = "app", .description = "App", .children = &.{
+        .{ .name = "leaf", .description = "Leaf", .action = .run, .version_options = &.{"-v"} },
+    } },
+    29 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
+        .{ .name = "flag", .description = "Flag", .value_syntax = .next_literal },
+    } },
+    30 => .{ .name = "app", .description = "App", .action = .run, .forward = true, .delimiter = .forbidden },
+    31 => .{ .name = "app", .description = "App", .children = &.{
+        .{ .name = "version", .description = "Version", .action = .run, .arguments = &.{.{ .name = "ARG", .description = "Arg" }} },
+    } },
     else => @compileError("unknown negative test scenario"),
 };
 

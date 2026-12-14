@@ -26,11 +26,15 @@ default; `max_occurrences` explicitly admits bounded repetitions.
 ## Token syntax
 
 - Names and aliases are nonempty ASCII alphanumeric tokens, with hyphens and
-  underscores allowed after the first character. The names help and version
-  are reserved. Short options are ASCII letters; h and V are reserved.
+  underscores allowed after the first character. The name help is reserved; version is reserved for option names but may name
+  an explicit version command. Short options are ASCII letters; h and V
+  are reserved.
 - Long options use two hyphens and short options one. A valued option accepts
   a separate token or an equals-attached value (long or short).
   Bundled short flags and concatenated short values are not supported.
+  A valued option may select value_syntax=next_literal: only a separate
+  token is admitted, and that token is consumed literally even if it starts
+  with a dash or is a help/delimiter spelling.
 - Flags have no attached value. Text values preserve exact bytes, including
   empty strings. A dash-prefixed text value longer than one byte must be
   attached with equals. A single hyphen is a normal value.
@@ -46,7 +50,11 @@ default; `max_occurrences` explicitly admits bounded repetitions.
   the first delimiter instead returns the remaining argv slice exactly,
   including empty tokens and further delimiters. The application decides
   whether a forwarded tail is required and what it means.
-- A delimiter on a non-executable group is an error.
+- A delimiter on a non-executable group is an error. A command's delimiter
+  policy defaults to anywhere. Leading permits it only before explicit
+  inputs and requires literal mode for dash-prefixed positionals (including
+  a single hyphen and negative decimals). Forbidden disallows the delimiter;
+  it cannot be combined with forwarding.
 
 ## Closed choices, defaults and option relations
 
@@ -104,12 +112,20 @@ name in addition to the subject, without copying supplied values.
 
 ## Offline requests
 
-The parser recognizes exact standalone root --version or -V. Root help is
+By default the parser recognizes exact standalone root --version or -V.
+The root may override version_options with a validated list of distinct
+long/short option spellings, including an empty list to disable them.
+These spellings may not collide with root options or help. A descendant
+can use a root-only version spelling for an ordinary option (subject to
+the ordinary reserved names). A canonical direct child named version
+must be an executable leaf without local inputs; it is the help topic
+for a version option followed by exactly one help flag. Root help is
 available as --help, -h or help. The prefix form help followed by a canonical
 or alias command path resolves scoped help without admitting arguments.
 A final --help or -h in the normal parse selects the current scope without
 requiring missing positionals or options. Earlier invalid syntax is still an
-error. A literal or forwarded help token is data, not a help request.
+error. A command with help_standalone=true refuses a help flag after
+explicit inputs have been admitted; the help-path form remains available. A literal or forwarded help token is data, not a help request.
 
 Parsing a group with no action and no child also selects scoped help.
 A help/version result does not execute a command. Help rendering consumes the
@@ -212,7 +228,7 @@ bytes count token payloads. The syntax object contains help_command
 (string), help_options and version_options (string arrays), delimiter,
 long_option_prefix, short_option_prefix and attached_value_separator
 (strings), and separate_values, bundled_short_options and
-concatenated_short_values (booleans). The exact standalone and scoped
+concatenated_short_values (booleans). version_options reflects the root override if present. The exact standalone and scoped
 rules in [Offline requests](#offline-requests) and [Token syntax](#token-syntax)
 still apply. A help or version spelling after a literal or forwarding
 delimiter is data.
@@ -230,6 +246,13 @@ delimiter is data.
 | options | Array of option records declared at this node |
 | arguments | Array of ordered positional declarations at this node |
 | relations | Array of pairwise option relations declared at this node |
+
+Two optional command fields extend the default grammar: delimiter_policy
+("leading" or "forbidden", absent means "anywhere") and help_standalone
+(true, absent means false). The version_options array carries the actual
+root spellings. An explicit direct version command supplies their help
+topic. These are additive v1 fields with the previous default behavior
+when absent; consumers must honor them when present.
 
 The path is the stable public command identity, not an internal action
 enum tag. To construct argv, remove the first path segment and use the
@@ -254,7 +277,9 @@ An option contains name (canonical long name without the prefix),
 short (one ASCII letter or null), description, kind (one of flag, text,
 signed, unsigned), value_name (declared display label or null), required
 and inherited (booleans), max_occurrences (positive integer), choices
-(array) and default_value (scalar or null).
+(array) and default_value (scalar or null). An optional value_syntax field
+("next_literal", absent means "standard") restricts the value form
+and allows the next literal token, including dash-prefixed values.
 
 An argument contains name (display label), description, kind (text,
 signed or unsigned), min and max (integer cardinalities) and choices.
@@ -301,7 +326,7 @@ relations immediately conflict with admitted inherited options are omitted.
 They match the unfinished token by exact, case-sensitive prefix and fit within
 the remaining byte budget. The caller supplies a candidate slice; insufficient
 capacity returns candidate_storage_exhausted, with no published partial result.
-A completed help or version request has no more suggestions. The help prefix
+A completed help or version request has no more suggestions, except a root version option with an explicit version help topic may offer help flags. The help prefix
 form offers only child names and aliases. After a forwarding delimiter, the
 result exposes the exact completed forwarded tail instead of interpreting it.
 
@@ -532,7 +557,7 @@ its external argument and result transport remains separately qualified.
 ## Deliberately deferred
 
 Path-specific syntax and discovery, additional optional positional shapes,
-configurable version aliases, edit-distance suggestions, paragraph wrapping,
+edit-distance suggestions, paragraph wrapping,
 full grapheme-aware terminal layout and richer constraint systems remain
 future work. Do not advertise these as implemented or introduce a
 parallel declaration language for them.
