@@ -236,3 +236,16 @@ policy, sort deterministically, and use explicit caller storage and
 entry bounds. Do not read file contents or introduce a filesystem index,
 shell evaluator or hidden recursive discovery. The product owns which
 value requests use the provider and the final wire response budget.
+
+## D0016 | 2026-12-14 | Literal positional routing
+
+Wayspot's default application lookup and free-form search require exact
+positional tokens without shell-style option interpretation. Introduce
+literal_argument scopes with normal child precedence before the first
+positional, no local/inherited options or contradictory delimiter policy,
+and root offline requests preserved. Local help is accessible through
+the root help path. Required-child groups reject missing subcommands.
+Expose both nondefault policies in discovery; keep existing default
+schemas unchanged. Add a directories-only path provider policy before
+capacity accounting. Product-specific app matching and launching remain
+outside the module.

@@ -56,6 +56,27 @@ default; `max_occurrences` explicitly admits bounded repetitions.
   a single hyphen and negative decimals). Forbidden disallows the delimiter;
   it cannot be combined with forwarding.
 
+## Literal positional scopes and required children
+
+A command with literal_arguments=true first routes an exact child name
+or alias, then admits positional tokens without option, delimiter or
+local help-flag interpretation. After the first positional the selected
+command is fixed. Root standalone help flags and configured version
+requests retain their meanings, as does the root help path. For a literal
+descendant, use PROGRAM help COMMAND... for contextual help; a local
+--help token is data. A literal scope must have an action and positional
+declarations, with no local or inherited options, forwarding, or
+contradictory delimiter/help policy. Cardinalities, conversion, choices,
+caller storage and input budgets remain enforced.
+
+A non-executable group may set require_child=true to reject a bare
+invocation with missing_argument (subject COMMAND), instead of selecting
+implicit help. Explicit help requests still work. Both policies are
+advertised by optional true-valued literal_arguments and require_child
+fields in the v1 command record. Absent fields mean false. Completion
+honors child precedence and literal admission; dynamic values must not
+select a child or root offline request when inserted.
+
 ## Closed choices, defaults and option relations
 
 A text option or positional may specify a nonempty `choices` slice. Each
@@ -369,7 +390,8 @@ It lists one parent directory selected by the last slash in the prefix
 prefix, including absolute paths and repeated slashes, rather than
 normalizing it or expanding home/environment syntax. It does not recurse,
 read file contents, invoke a shell, load configuration or cache results.
-Regular files may be filtered by an exact byte suffix; directories carry
+Regular files may be filtered by an exact byte suffix or omitted entirely
+with directories_only=true; directories carry
 a trailing slash. Hidden entries require an explicitly dot-prefixed
 basename unless include_hidden is enabled. Symlink entries are omitted
 unless follow_symlinks is enabled, in which case metadata is resolved;

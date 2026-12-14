@@ -13,7 +13,8 @@ The initial parser supports nested commands and aliases, executable command
 groups, inherited options, flags, text and decimal integers, required options,
 bounded positional arguments, closed text choices, enum-derived choices,
 constant option defaults, bounded repeated options, configurable root version
-spellings and strict token admission policies, explicit option
+spellings, literal positional scopes and required children, strict token
+admission policies, explicit option
 conflicts and dependencies, offline help/version selection, exact argv
 forwarding and structured syntax failures. Compile-time checks reject ambiguous
 or malformed declarations. Parsing does not allocate or perform I/O.
@@ -156,7 +157,7 @@ constructs invocations from its JSON, without a mirrored command list.
 The optional `cli.paths.collect` provider lists one explicitly selected
 directory into caller-owned candidate and byte buffers. It preserves the
 typed Unix path prefix, supplies sorted literal file and directory paths,
-and allows the product to select a file suffix, hidden-entry and symlink
+and allows the product to select a file suffix or directories-only policy, hidden-entry and symlink
 policy. The parser remains I/O-free; the consumer invokes discovery only
 for an admitted dynamic value request. See [path discovery](docs/grammar.md#path-discovery).
 

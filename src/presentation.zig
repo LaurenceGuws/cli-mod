@@ -76,7 +76,14 @@ pub fn writeHelp(
             if (!inherited or option.inherited) try optionRow(w, style, option, inherited);
         }
     }
-    try simpleRow(w, style, "-h, --help", "Show this help");
+    if (!command.literal_arguments or scope.len == 1) {
+        try simpleRow(w, style, "-h, --help", "Show this help");
+    } else {
+        try w.writeAll("  Use ");
+        try w.print("{s} help", .{scope.path()[0].name});
+        for (scope.path()[1..]) |node| try w.print(" {s}", .{node.name});
+        try w.writeAll(" for help.\n");
+    }
     if (scope.len == 1 and command.versionOptions().len != 0) {
         try beginLabel(w, style);
         var width: usize = 0;
@@ -120,6 +127,8 @@ pub fn writeHelp(
     }
     if (command.forward) {
         try w.writeAll("\nArguments after -- are forwarded unchanged.\n");
+    } else if (command.literal_arguments) {
+        try w.writeAll("\nPositional arguments are literal; no option or delimiter interpretation.\n");
     } else if (command.arguments.len != 0 and command.delimiter != .forbidden) {
         try w.writeAll(if (command.delimiter == .leading)
             "\nUse -- immediately after the command before dash-prefixed positional arguments.\n"
@@ -178,8 +187,14 @@ pub fn writeDiagnostic(
         .too_many_tokens, .too_many_bytes, .storage_exhausted, .candidate_storage_exhausted => {},
         else => {
             try w.writeAll("  See: ");
-            try path(G, failure.scope, w, style);
-            try w.writeAll(" --help\n");
+            if (failure.scope.current().literal_arguments and failure.scope.len > 1) {
+                try w.print("{s} help", .{failure.scope.path()[0].name});
+                for (failure.scope.path()[1..]) |node| try w.print(" {s}", .{node.name});
+                try w.writeByte('\n');
+            } else {
+                try path(G, failure.scope, w, style);
+                try w.writeAll(" --help\n");
+            }
         },
     }
 }

@@ -170,6 +170,12 @@ pub fn Grammar(comptime Action: type) type {
             delimiter: Delimiter = .anywhere,
             /// Help is available only before any explicit inputs in this scope.
             help_standalone: bool = false,
+            /// Route a child before the first positional, otherwise consume exact
+            /// positional tokens, including dashes. Local help uses the help path.
+            /// Root standalone help/version requests retain their meanings.
+            literal_arguments: bool = false,
+            /// Reject a group invocation without a selected child.
+            require_child: bool = false,
 
             /// Effective root version spellings (call on the root declaration).
             pub fn versionOptions(self: Command) []const []const u8 {
@@ -293,7 +299,7 @@ pub fn Grammar(comptime Action: type) type {
                     value[0] == '-' and (strict_positional or
                     (value.len > 1 and !(kind == .signed and isDecimal(value, true))))) return false;
                 if (self.avoid_children and findChild(scope.current(), value) != null) return false;
-                if (self.avoid_help and (eq(value, "help") or matchesVersion(scope.path()[0], value))) return false;
+                if (self.avoid_help and (eq(value, "help") or isHelp(value) or matchesVersion(scope.path()[0], value))) return false;
                 return true;
             }
 
@@ -359,7 +365,10 @@ pub fn Grammar(comptime Action: type) type {
             const scope = state.scope;
             const positional_count = state.positional_count;
             const command = scope.current();
-            const action = command.action orelse return .{ .help = scope };
+            const action = command.action orelse {
+                if (command.require_child) return .{ .failure = fail(scope, .missing_argument, null, "COMMAND") };
+                return .{ .help = scope };
+            };
             var required: usize = 0;
             for (command.arguments) |spec| {
                 if (spec.min > positional_count - required) {
@@ -427,7 +436,8 @@ pub fn Grammar(comptime Action: type) type {
                 result.value = .{ .source = .{ .option = option }, .prefix = prefix, .max_bytes = state.remaining_bytes };
                 return finishCompletion(result, &collect);
             }
-            if (!state.literal and !state.help_path and
+            const command = state.scope.current();
+            if (!state.literal and !state.help_path and !command.literal_arguments and
                 std.mem.startsWith(u8, prefix, "-"))
             {
                 if (std.mem.indexOfScalar(u8, prefix, '=')) |offset| {
@@ -468,7 +478,9 @@ pub fn Grammar(comptime Action: type) type {
                             }
                         }
                     }
-                    if (!state.scope.current().help_standalone or state.bindings.len == 0) {
+                    if ((!command.literal_arguments or argv.len == 0) and
+                        (!command.help_standalone or state.bindings.len == 0))
+                    {
                         collect.add(.{ .spelling = .{ .long = "help" }, .description = "Show this help" });
                         collect.add(.{ .spelling = .{ .short = 'h' }, .description = "Show this help" });
                     }
@@ -478,7 +490,7 @@ pub fn Grammar(comptime Action: type) type {
                             collect.add(.{ .spelling = .{ .word = spelling }, .description = "Show the version" });
                         }
                     }
-                    if (state.scope.current().action != null and delimiterAllowed(state.scope.current(), state.bindings.len) and
+                    if (!command.literal_arguments and state.scope.current().action != null and delimiterAllowed(state.scope.current(), state.bindings.len) and
                         (state.scope.current().forward or positionalAt(state.scope.current(), state.positional_count) != null))
                     {
                         collect.add(.{ .spelling = .{ .word = "--" }, .description = "End option parsing" });
@@ -488,14 +500,14 @@ pub fn Grammar(comptime Action: type) type {
             if (!state.help_path and state.scope.current().action != null) {
                 if (positionalAt(state.scope.current(), state.positional_count)) |argument| {
                     // A partial minus is useful for signed coordinates and literal text.
-                    if (state.literal or prefix.len == 0 or prefix[0] != '-' or
+                    if (state.literal or command.literal_arguments or prefix.len == 0 or prefix[0] != '-' or
                         (state.scope.current().delimiter != .leading and
                             (prefix.len == 1 or (argument.kind == .signed and isDecimal(prefix, true)))))
                     {
                         result.value = .{
                             .source = .{ .argument = argument },
                             .prefix = prefix,
-                            .literal = state.literal,
+                            .literal = state.literal or command.literal_arguments,
                             .avoid_children = !state.literal and state.positional_count == 0,
                             .avoid_help = !state.literal and argv.len == 0,
                             .max_bytes = state.remaining_bytes,
@@ -579,6 +591,9 @@ pub fn Grammar(comptime Action: type) type {
                     return .{ .failure = fail(scope, .unexpected_argument, 1, null) };
                 }
             }
+            if (root.literal_arguments and argv.len == 1 and isHelp(argv[0])) {
+                return .{ .help = scope };
+            }
             if (argv.len != 0 and eq(argv[0], "help")) {
                 for (argv[1..], 1..) |word, index| {
                     const child = findChild(scope.current(), word) orelse
@@ -603,7 +618,7 @@ pub fn Grammar(comptime Action: type) type {
             while (at < argv.len) : (at += 1) {
                 const word = argv[at];
                 const command = scope.current();
-                if (!literal and eq(word, "--")) {
+                if (!literal and !command.literal_arguments and eq(word, "--")) {
                     if (command.action == null or !delimiterAllowed(command, used)) {
                         return .{ .failure = fail(scope, .unexpected_delimiter, at, null) };
                     }
@@ -614,7 +629,7 @@ pub fn Grammar(comptime Action: type) type {
                     literal = true;
                     continue;
                 }
-                if (!literal and isHelp(word)) {
+                if (!literal and !command.literal_arguments and isHelp(word)) {
                     if (command.help_standalone and used != 0) {
                         return .{ .failure = fail(scope, .unexpected_argument, at, null) };
                     }
@@ -628,7 +643,7 @@ pub fn Grammar(comptime Action: type) type {
                     command.delimiter != .leading and spec.kind == .signed and isDecimal(word, true)
                 else
                     false;
-                if (!literal and word.len != 0 and word[0] == '-' and !negative and (word.len > 1 or command.delimiter == .leading)) {
+                if (!literal and !command.literal_arguments and word.len != 0 and word[0] == '-' and !negative and (word.len > 1 or command.delimiter == .leading)) {
                     const equals = std.mem.indexOfScalar(u8, word, '=');
                     const spelling = word[0 .. equals orelse word.len];
                     const spec = findOption(&scope, spelling) orelse
@@ -691,6 +706,7 @@ pub fn Grammar(comptime Action: type) type {
                 scratch[used] = .{ .source = .{ .argument = spec }, .value = value };
                 used += 1;
                 positional_count += 1;
+                if (command.literal_arguments) literal = true;
             }
             return .{ .state = .{
                 .scope = scope,
@@ -771,6 +787,21 @@ pub fn Grammar(comptime Action: type) type {
                 if (!validPresentationText(example)) @compileError("invalid CLI example");
             }
             if (node.action == null and node.children.len == 0) @compileError("empty CLI command");
+            if (node.literal_arguments) {
+                if (node.action == null or node.arguments.len == 0 or node.options.len != 0 or
+                    node.forward or node.delimiter != .anywhere or node.help_standalone)
+                {
+                    @compileError("invalid CLI literal positional policy");
+                }
+                for (parents) |parent| {
+                    for (parent.options) |option| {
+                        if (option.inherited) @compileError("literal CLI arguments cannot inherit options");
+                    }
+                }
+            }
+            if (node.require_child and (node.action != null or node.children.len == 0)) {
+                @compileError("CLI required child policy needs a non-executable group");
+            }
             if (node.version_options != null and parents.len != 0) @compileError("version options belong to the CLI root");
             if (node.forward and node.delimiter == .forbidden) @compileError("CLI forwarding requires a delimiter");
             if (parents.len == 0) {

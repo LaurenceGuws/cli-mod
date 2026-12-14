@@ -55,6 +55,10 @@ pub fn build(b: *std.Build) void {
         "CLI flag cannot select value syntax",
         "CLI forwarding requires a delimiter",
         "CLI version topic must be a canonical executable leaf without inputs",
+        "invalid CLI literal positional policy",
+        "invalid CLI literal positional policy",
+        "literal CLI arguments cannot inherit options",
+        "CLI required child policy needs a non-executable group",
     };
     for (invalid_cases, 0..) |message, index| {
         const scenario = b.addOptions();

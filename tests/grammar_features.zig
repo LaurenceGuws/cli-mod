@@ -288,3 +288,67 @@ test "strict completion and introspection expose the same syntax policies" {
         "\"value_syntax\":\"next_literal\"",
     }) |part| try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), part) != null);
 }
+
+const Literal = cli.Grammar(enum { open, list, status, watch });
+const literal_root: Literal.Command = .{
+    .name = "launcher",
+    .description = "Launcher",
+    .action = .open,
+    .literal_arguments = true,
+    .version_options = &.{},
+    .arguments = &.{.{ .name = "APP", .description = "Exact name", .min = 0, .max = 8 }},
+    .children = &.{
+        .{ .name = "apps", .description = "Search", .action = .list, .literal_arguments = true, .arguments = &.{
+            .{ .name = "TERM", .description = "Literal search", .min = 0, .max = 7 },
+        } },
+        .{ .name = "resident", .description = "Resident", .action = .open, .literal_arguments = true, .arguments = &.{
+            .{ .name = "CONFIG", .description = "Config" },
+        }, .children = &.{.{ .name = "status", .description = "Status", .action = .status, .delimiter = .forbidden }} },
+        .{ .name = "clipboard", .description = "Clipboard", .require_child = true, .children = &.{
+            .{ .name = "watch", .description = "Watch", .action = .watch, .literal_arguments = true, .arguments = &.{
+                .{ .name = "DIR", .description = "Directory" },
+            } },
+        } },
+    },
+};
+
+test "literal positionals preserve raw tokens and child precedence" {
+    var scratch: [8]cli.Binding = undefined;
+    try std.testing.expect(Literal.parse(&literal_root, &.{}, &scratch, .{}).invoke.action == .open);
+    const open = Literal.parse(&literal_root, &.{ "Alpha", "apps", "--", "-h", "--version", "" }, &scratch, .{}).invoke;
+    try std.testing.expect(open.action == .open);
+    try std.testing.expectEqualStrings("apps", open.argument(1).?.text);
+    try std.testing.expectEqualStrings("--", open.argument(2).?.text);
+    try std.testing.expectEqualStrings("-h", open.argument(3).?.text);
+    const search = Literal.parse(&literal_root, &.{ "apps", "--help", "--", "help" }, &scratch, .{}).invoke;
+    try std.testing.expect(search.action == .list);
+    try std.testing.expectEqualStrings("--help", search.argument(0).?.text);
+    try std.testing.expectEqualStrings("help", search.argument(2).?.text);
+    try std.testing.expect(Literal.parse(&literal_root, &.{"--help"}, &scratch, .{}) == .help);
+    try std.testing.expectEqualStrings("apps", Literal.parse(&literal_root, &.{ "help", "apps" }, &scratch, .{}).help.current().name);
+    try std.testing.expect(Literal.parse(&literal_root, &.{ "resident", "status" }, &scratch, .{}).invoke.action == .status);
+    try std.testing.expect(Literal.parse(&literal_root, &.{ "resident", "--" }, &scratch, .{}).invoke.action == .open);
+    try std.testing.expectEqual(cli.Code.missing_argument, Literal.parse(&literal_root, &.{"clipboard"}, &scratch, .{}).failure.code);
+    try std.testing.expectEqual(cli.Code.unexpected_argument, Literal.parse(&literal_root, &.{ "resident", "status", "extra" }, &scratch, .{}).failure.code);
+}
+
+test "literal completion respects child and root request precedence" {
+    var scratch: [8]cli.Binding = undefined;
+    var candidates: [16]cli.Candidate = undefined;
+    const root_request = Literal.complete(&literal_root, &.{}, "", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expect(!root_request.value.?.accepts(root_request.scope, "apps"));
+    try std.testing.expect(!root_request.value.?.accepts(root_request.scope, "--help"));
+    try std.testing.expect(root_request.value.?.accepts(root_request.scope, "--version"));
+    const query = Literal.complete(&literal_root, &.{ "apps", "Alpha" }, "--", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 0), query.candidates.len);
+    try std.testing.expect(query.value.?.accepts(query.scope, "--help"));
+    const resident = Literal.complete(&literal_root, &.{"resident"}, "", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 1), resident.candidates.len);
+    try std.testing.expect(!resident.value.?.accepts(resident.scope, "status"));
+    try std.testing.expect(resident.value.?.accepts(resident.scope, "--config"));
+    var buffer: [8192]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buffer);
+    try Literal.writeSchema(&literal_root, .{}, &writer);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"literal_arguments\":true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"require_child\":true") != null);
+}

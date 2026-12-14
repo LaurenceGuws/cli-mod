@@ -72,6 +72,14 @@ fn command(comptime G: type, node: *const G.Command, path: *[8][]const u8, depth
         try json.objectField("help_standalone");
         try json.write(true);
     }
+    if (node.literal_arguments) {
+        try json.objectField("literal_arguments");
+        try json.write(true);
+    }
+    if (node.require_child) {
+        try json.objectField("require_child");
+        try json.write(true);
+    }
     try json.objectField("examples");
     try json.write(node.examples);
     try json.objectField("options");

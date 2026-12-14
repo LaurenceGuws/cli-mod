@@ -6,6 +6,8 @@ const shell = @import("shell.zig");
 pub const Options = struct {
     /// Restrict ordinary files, never directory navigation.
     file_suffix: ?[]const u8 = null,
+    /// Omit ordinary files entirely, before consuming result capacity.
+    directories_only: bool = false,
     /// When false, hidden entries require a dot-prefixed basename.
     include_hidden: bool = false,
     /// Resolve symlink entries; the explicitly typed parent is always opened normally.
@@ -64,6 +66,7 @@ pub fn collect(
         }
         if (kind != .directory and kind != .file) continue;
         if (kind == .file) {
+            if (options.directories_only) continue;
             if (options.file_suffix) |suffix| {
                 if (!std.mem.endsWith(u8, entry.name, suffix)) continue;
             }

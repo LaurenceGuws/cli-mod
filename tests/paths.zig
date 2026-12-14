@@ -24,6 +24,9 @@ test "paths preserve prefixes, filter file kinds and sort exact bytes" {
     try std.testing.expectEqual(expected.len, result.len);
     for (result, expected) |match, name| try std.testing.expectEqualStrings(name, match.value);
     try std.testing.expect(result[2].directory);
+    const dirs = try paths.collect(io, tmp.dir, "", matches[0..1], &bytes, .{ .directories_only = true });
+    try std.testing.expectEqual(@as(usize, 1), dirs.len);
+    try std.testing.expectEqualStrings("src/", dirs[0].value);
     const hidden = try paths.collect(io, tmp.dir, ".", &matches, &bytes, .{ .file_suffix = ".zig" });
     try std.testing.expectEqual(@as(usize, 1), hidden.len);
     try std.testing.expectEqualStrings(".hidden.zig", hidden[0].value);
