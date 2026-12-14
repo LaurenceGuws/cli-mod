@@ -13,7 +13,7 @@ pub fn build(b: *std.Build) void {
     const tests = b.step("test", "Run module and consumer tests");
     const library_tests = b.addTest(.{ .root_module = cli });
     tests.dependOn(&b.addRunArtifact(library_tests).step);
-    for ([_][]const u8{ "tests/consumer.zig", "tests/grammar_features.zig" }) |source| {
+    for ([_][]const u8{ "tests/consumer.zig", "tests/grammar_features.zig", "tests/introspection.zig" }) |source| {
         const consumer = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(source),
             .target = target,
@@ -74,6 +74,11 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "cli", .module = cli }},
         }),
     });
+    const schema_consumer = b.addSystemCommand(&.{ "python3", "-B" });
+    schema_consumer.addFileArg(b.path("tests/schema_consumer.py"));
+    schema_consumer.addArtifactArg(shell_probe);
+    schema_consumer.setCwd(b.path("."));
+    b.step("schema-test", "Qualify a JSON-discovering external grammar consumer").dependOn(&schema_consumer.step);
     const shell_matrix = b.addSystemCommand(&.{"python3"});
     shell_matrix.addFileArg(b.path("tests/shell_matrix.py"));
     shell_matrix.addArtifactArg(shell_probe);

@@ -68,7 +68,9 @@ cases = [
     (["complete", "capture", "-42", "--format", "p"], ["ppm", "png"]),
     (["complete", "capture", "-42", "--format=pn"], ["--format=png"]),
 ]
+expected_schema = subprocess.check_output([probe, "__cli_describe_v1"], timeout=5).decode("utf-8")
 for shell in shells:
+    assert json.loads(execute(shell, ["__cli_describe_v1"])) == json.loads(expected_schema)
     for args, expected in cases:
         actual = [json.loads(line)["value"] for line in execute(shell, args).splitlines()]
         if actual != expected:
@@ -76,5 +78,5 @@ for shell in shells:
     actual = json.loads(execute(shell, ["run", "launch", "--", *forwarded]))
     if actual != forwarded:
         raise AssertionError(f"{shell}: forwarded arguments changed: {actual!r}")
-    print(f"{shell}: {len(cases)+1}/{len(cases)+1} PASS", flush=True)
-print(f"Total: {len(shells)*(len(cases)+1)}/{len(shells)*(len(cases)+1)} PASS")
+    print(f"{shell}: {len(cases)+2}/{len(cases)+2} PASS", flush=True)
+print(f"Total: {len(shells)*(len(cases)+2)}/{len(shells)*(len(cases)+2)} PASS")

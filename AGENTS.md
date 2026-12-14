@@ -12,6 +12,9 @@ implemented guarantees.
 - Prefer direct declarations and control flow. One grammar must serve the parser
   and future help, completion and introspection interfaces. No separate mirrored
   command catalogue.
+- The grammar discovery document is a versioned public wire contract, not
+  serialization of internal implementation types. Preserve v1 field meanings;
+  expose no runtime values, internal action tags or implicit execution.
 - Parsing borrows argv and uses explicit bounded caller storage. Do not perform
   I/O, dispatch actions, implicitly allocate or silently reinterpret arguments.
 - Preserve exact forwarded arguments, deterministic failure identity and

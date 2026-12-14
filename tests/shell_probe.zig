@@ -14,7 +14,31 @@ pub fn main(init: std.process.Init) !void {
     var stdout = std.Io.File.stdout().writer(init.io, &buffer);
     const writer = &stdout.interface;
     var bindings: [32]cli.Binding = undefined;
-    if (std.mem.eql(u8, argv[1], "bash-script")) {
+    if (std.mem.eql(u8, argv[1], cli.introspection.endpoint)) {
+        if (argv.len != 2) return error.InvalidFixtureInvocation;
+        try G.writeSchema(&fixture.root, .{}, writer);
+    } else if (std.mem.eql(u8, argv[1], "admit")) {
+        const result = G.parse(&fixture.root, argv[2..], &bindings, .{});
+        switch (result) {
+            .invoke => |call| {
+                var path: [8][]const u8 = undefined;
+                for (call.scope.path(), 0..) |node, i| path[i] = node.name;
+                try std.json.Stringify.value(.{
+                    .result = "invoke",
+                    .path = path[0..call.scope.len],
+                    .forwarded = call.forwarded,
+                }, .{}, writer);
+            },
+            .help => |scope| {
+                var path: [8][]const u8 = undefined;
+                for (scope.path(), 0..) |node, i| path[i] = node.name;
+                try std.json.Stringify.value(.{ .result = "help", .path = path[0..scope.len] }, .{}, writer);
+            },
+            .version => try std.json.Stringify.value(.{ .result = "version" }, .{}, writer),
+            .failure => |failure| try std.json.Stringify.value(.{ .result = "failure", .code = @tagName(failure.code) }, .{}, writer),
+        }
+        try writer.writeByte('\n');
+    } else if (std.mem.eql(u8, argv[1], "bash-script")) {
         try cli.shell.writeBash("cli-mod-shell-probe", writer);
     } else if (std.mem.eql(u8, argv[1], "fish-script")) {
         try cli.shell.writeFish("cli-mod-shell-probe", writer);

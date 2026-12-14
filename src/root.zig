@@ -6,6 +6,9 @@ const completion = @import("completion.zig");
 /// Optional versioned shell completion transport and registration writers.
 pub const shell = @import("shell.zig");
 
+/// Optional machine-readable grammar discovery contract.
+pub const introspection = @import("introspection.zig");
+
 /// Explicit rendering style; plain output emits no ANSI styling.
 pub const Style = presentation.Style;
 
@@ -663,6 +666,13 @@ pub fn Grammar(comptime Action: type) type {
             var failure = fail(scope, code, index, relation.option);
             failure.related = relation.other;
             return failure;
+        }
+
+        /// Describe this validated grammar as a single versioned JSON document.
+        /// The supplied limits are the consumer's advertised parser budgets.
+        /// The writer is borrowed; no allocation, action dispatch or flush occurs.
+        pub fn writeSchema(comptime root: *const Command, limits: Limits, output: *std.Io.Writer) std.Io.Writer.Error!void {
+            return introspection.write(@This(), root, limits, output);
         }
 
         /// Write help for a parser-resolved scope without allocating or flushing.

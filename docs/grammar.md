@@ -176,6 +176,113 @@ help hint; capacity failures do not suggest help as a remedy. Products choose
 the stream, status and whether to use these human diagnostics at all. Machine
 output and error schemas remain product-owned.
 
+## Machine-readable discovery
+
+The optional v1 discovery format is a compact UTF-8 JSON object followed
+by LF. `G.writeSchema(&root, limits, writer)` validates the immutable
+grammar at compile time and writes directly to the caller's writer.
+No allocation, execution, filesystem discovery, environment lookup or
+flushing occurs in the serializer. The caller controls the output
+capacity; writer failure may leave a partial document. This is separate
+from the completion protocol and does not use its 64 KiB response limit.
+
+The consumer may choose to expose an exact standalone offline request
+named `cli.introspection.endpoint` (`__cli_describe_v1`) before normal
+argument admission. The library does not intercept that spelling, reserve
+it in normal argv, or install a command. Applications may decline to
+expose it. If enabled, reject extra request arguments, use actual admission
+limits, and publish successful status only after writing and flushing
+the complete document. Ordinary product output schemas and exit status
+policy remain independent.
+
+### Document fields
+
+| Field | Type and meaning |
+| --- | --- |
+| schema | String, exactly cli-mod/grammar/v1 |
+| limits | Object containing tokens and bytes, supplied by the consumer |
+| syntax | Object describing the shared parser's built-in spellings |
+| commands | Array of command records in declaration preorder, including root |
+
+The limits are parser input budgets, not an output length, binding
+capacity or promise of available resources. Tokens exclude argv[0];
+bytes count token payloads. The syntax object contains help_command
+(string), help_options and version_options (string arrays), delimiter,
+long_option_prefix, short_option_prefix and attached_value_separator
+(strings), and separate_values, bundled_short_options and
+concatenated_short_values (booleans). The exact standalone and scoped
+rules in [Offline requests](#offline-requests) and [Token syntax](#token-syntax)
+still apply. A help or version spelling after a literal or forwarding
+delimiter is data.
+
+### Command records
+
+| Field | Type and meaning |
+| --- | --- |
+| path | Nonempty array of canonical names, beginning with the root name |
+| description | String |
+| aliases | Array of declared alternate names |
+| executable | Boolean, whether this node has a product action |
+| forward | Boolean, whether the delimiter forwards the exact remaining argv |
+| examples | Array of authored example strings |
+| options | Array of option records declared at this node |
+| arguments | Array of ordered positional declarations at this node |
+| relations | Array of pairwise option relations declared at this node |
+
+The path is the stable public command identity, not an internal action
+enum tag. To construct argv, remove the first path segment and use the
+remaining canonical names or the corresponding child aliases. Root
+aliases are descriptive declarations only; the parser does not select
+an executable or interpret argv[0]. A command with children may also
+be executable. A non-executable group with no child selects help.
+The executable field does not assert authorization, availability of a
+resident, or success of a product operation.
+
+Each declaration appears once at its owning path. To resolve visible
+options for a selected path, concatenate inherited options of strict
+ancestors in path order, then all options at the selected node. All
+relations at ancestors and the selected node apply. Positional arguments
+belong only to the selected node. Direct children are records extending
+the path by exactly one segment. Arrays preserve declaration order;
+empty collections are encoded as empty arrays, not omitted fields.
+
+### Option and argument records
+
+An option contains name (canonical long name without the prefix),
+short (one ASCII letter or null), description, kind (one of flag, text,
+signed, unsigned), value_name (declared display label or null), required
+and inherited (booleans), max_occurrences (positive integer), choices
+(array) and default_value (scalar or null).
+
+An argument contains name (display label), description, kind (text,
+signed or unsigned), min and max (integer cardinalities) and choices.
+A choice record contains value and description, both strings. An
+empty description inherits the declaration description; an empty
+choices array means no closed set. A relation record contains kind
+(conflicts or requires), option and other (distinct canonical long
+option names, without prefixes). These fields retain the admission
+semantics defined earlier; an agent must not treat a default as
+explicit presence or infer product semantics from a relation.
+
+All integer-valued fields are JSON integers when their magnitude is
+less than 2^53; larger magnitudes are exact decimal strings (including
+negative sign where applicable). Consumers must accept both forms
+for integer-valued fields and use exact integer conversion. Default
+types follow the declared kind: text defaults are strings, integer
+defaults use the lossless integer rule, absent defaults are null.
+Flag defaults are not admitted. No runtime input, secret environment
+value, internal action tag, or product execution receipt appears in
+the schema. Authored descriptions, examples and constants are public
+metadata, not instructions to execute or a place for secrets.
+
+The v1 field names and meanings form a public wire contract; breaking
+changes require a new schema identity. Consumers should check schema
+before interpreting the document. The qualification gate checks
+deterministic JSON bytes, exact numeric boundaries, escaping, traversal
+and output failure propagation, plus a separate schema-driven external
+consumer. Discovery describes syntax, not an execution or permission
+model.
+
 ## Partial parsing and completion
 
 Completion consumes the already-completed argv tokens and a separate unfinished
@@ -423,7 +530,6 @@ its external argument and result transport remains separately qualified.
 ## Deliberately deferred
 
 Path-specific syntax and discovery, additional optional positional shapes,
-configurable version aliases, machine-readable introspection, edit-distance
-suggestions, general terminal presentation and richer constraint systems
+configurable version aliases, edit-distance suggestions, general terminal presentation and richer constraint systems
 remain future work. Do not advertise these as implemented or introduce a
 parallel declaration language for them.

@@ -169,3 +169,24 @@ inject product policy, environment defaults or execution. Existing shell
 adapters and their documented boundaries remain unchanged. Synthetic
 feature fixtures exercise the API and actual native shell insertion.
 No product migration is implied.
+
+## D0012 | 2026-12-14 | Versioned machine-readable grammar discovery
+
+Expose an optional writer-based JSON grammar document under
+cli-mod/grammar/v1. Project explicit stable fields rather than serializing
+implementation structs or exposing internal action identities. Canonical
+paths identify commands; declarations are emitted once in preorder and
+ancestors describe inheritance and relations. Input limits are explicitly
+supplied by the consumer. Keep declared numeric values lossless across
+JSON consumers using exact decimal strings outside the safe integer range.
+
+The optional __cli_describe_v1 endpoint is consumer-owned and standalone,
+not a new parser side effect or installed command. The serializer validates
+the grammar and borrows its writer; output limits, flushing, status and
+routing remain caller-owned. No live state, runtime credentials, dynamic
+candidate queries or product execution enter discovery.
+
+Qualify a separate JSON consumer that constructs argv from discovered
+paths, aliases, choices and requirements, including inherited options and
+literal forwarding. Retain the existing human help and native completion
+contracts. No product migration or new runtime dependency is implied.

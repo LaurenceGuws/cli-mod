@@ -22,8 +22,9 @@ They share the parser's declarations and canonical scope, with optional ANSI
 styling and an automatic color policy for a selected stream. The shared partial
 parser provides static completion candidates and typed dynamic-value requests.
 A bounded completion transport and native Bash, Fish, Zsh, Nushell and
-PowerShell adapters are available. Introspection and general-purpose terminal
-presentation remain future work.
+PowerShell adapters are available. Machine-readable grammar discovery is
+available as versioned JSON. General-purpose terminal presentation remains
+future work.
 See [grammar contract](docs/grammar.md) for exact semantics and
 [decision log](decisionlog.md) for the project's direction.
 
@@ -123,6 +124,31 @@ required values, positional cardinality and forwarding hints from the grammar.
 Diagnostics report the exact syntax code's meaning and canonical help path;
 they do not echo raw argv values. The application retains its machine-readable
 errors and output contracts.
+
+## Machine-readable discovery
+
+`try G.writeSchema(&root, limits, writer)` writes one compact JSON document
+with schema identity `cli-mod/grammar/v1` and a terminating LF. It uses
+the same validated immutable declarations as parsing, help and completion.
+
+An application may handle an exact standalone `cli.introspection.endpoint`
+(`__cli_describe_v1`) before its normal parser and expose that document.
+The endpoint is opt-in, not an automatically installed command. Pass the
+actual parser limits, flush through the selected writer, and return success
+only for a complete document.
+
+Agents receive canonical paths, aliases, executable/group status, local
+option declarations, inheritance, positional cardinality, closed choices,
+defaults, constraints, forwarding behaviour and built-in syntax. The root
+path segment names the grammar and is not part of argv. Visible inherited
+options and relations are resolved from ancestor paths; no duplicate
+catalogue is emitted. Internal action enum tags, live values and runtime
+availability are not exposed. Large integers are encoded losslessly.
+
+See [the v1 discovery contract](docs/grammar.md#machine-readable-discovery)
+for field definitions. The optional `zig build schema-test` runs an
+independent Python consumer that discovers the synthetic executable and
+constructs invocations from its JSON, without a mirrored command list.
 
 ## Completion
 
