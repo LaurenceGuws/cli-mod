@@ -1,41 +1,19 @@
 """Exercise real Readline insertion in a private PTY without user startup files."""
-import errno
 import json
 import os
 import pathlib
 import pty
-import select
 import shutil
 import signal
 import sys
-import time
+
+from pty_io import read_until, send
 
 PROBE = pathlib.Path(sys.argv[1]).resolve()
 PROGRAM = PROBE.name
 PROMPT = b"CLI_MOD_PROMPT> "
 MARKER = b"CLI_MOD_ARGV:"
 BUFFER = b"CLI_MOD_BUFFER:"
-
-def read_until(fd, marker, seconds=5):
-    deadline = time.monotonic() + seconds
-    data = bytearray()
-    while marker not in data:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-            raise AssertionError(f"PTY timeout waiting for {marker!r}: {bytes(data)!r}")
-        try:
-            chunk = os.read(fd, 65536)
-        except OSError as exc:
-            if exc.errno != errno.EIO:
-                raise
-            raise AssertionError(f"PTY closed: {bytes(data)!r}") from exc
-        if not chunk:
-            raise AssertionError(f"PTY EOF: {bytes(data)!r}")
-        data.extend(chunk)
-    return bytes(data)
-
-def send(fd, text):
-    os.write(fd, text.encode("utf-8"))
 
 def inserted(fd, line, expected):
     send(fd, PROGRAM + " " + line + "\t\n")

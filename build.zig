@@ -61,11 +61,16 @@ pub fn build(b: *std.Build) void {
     shell_matrix.addArtifactArg(shell_probe);
     shell_matrix.setCwd(b.path("."));
     b.step("shell-test", "Qualify exact invocation and completion transport in six installed shells").dependOn(&shell_matrix.step);
-    const bash_pty = b.addSystemCommand(&.{"python3"});
+    const bash_pty = b.addSystemCommand(&.{ "python3", "-B" });
     bash_pty.addFileArg(b.path("tests/bash_pty.py"));
     bash_pty.addArtifactArg(shell_probe);
     bash_pty.setCwd(b.path("."));
     b.step("bash-test", "Qualify native Bash Readline completion in a private PTY").dependOn(&bash_pty.step);
+    const fish_pty = b.addSystemCommand(&.{ "python3", "-B" });
+    fish_pty.addFileArg(b.path("tests/fish_pty.py"));
+    fish_pty.addArtifactArg(shell_probe);
+    fish_pty.setCwd(b.path("."));
+    b.step("fish-test", "Qualify native Fish completion queries and insertion in a private PTY").dependOn(&fish_pty.step);
     b.default_step.dependOn(tests);
     const format = b.addFmt(.{
         .paths = &.{ b.path("build.zig"), b.path("build.zig.zon"), b.path("src"), b.path("tests") },

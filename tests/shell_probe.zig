@@ -16,6 +16,8 @@ pub fn main(init: std.process.Init) !void {
     var bindings: [32]cli.Binding = undefined;
     if (std.mem.eql(u8, argv[1], "bash-script")) {
         try cli.shell.writeBash("cli-mod-shell-probe", writer);
+    } else if (std.mem.eql(u8, argv[1], "fish-script")) {
+        try cli.shell.writeFish("cli-mod-shell-probe", writer);
     } else if (std.mem.eql(u8, argv[1], "complete") or std.mem.eql(u8, argv[1], cli.shell.endpoint)) {
         if (argv.len < 3) return error.InvalidFixtureInvocation;
         const native = std.mem.eql(u8, argv[1], cli.shell.endpoint);
@@ -53,6 +55,29 @@ pub fn main(init: std.process.Init) !void {
             try writer.flush();
             return;
         }
+        if (native and std.mem.eql(u8, prefix, "Testcontrol")) {
+            try writer.writeAll("Testcontrol-candidate\tfirst\nTestcontrol-bad\tbad\tfield\n");
+            try writer.flush();
+            return;
+        }
+        if (native and std.mem.eql(u8, prefix, "Testedge")) {
+            const token = "Testedge-candidate";
+            const description: [cli.shell.max_bytes - token.len - 2]u8 = @splat('a');
+            var records: cli.shell.Records = .{ .writer = writer };
+            try records.write(token, &description);
+            try writer.flush();
+            return;
+        }
+        if (native and std.mem.eql(u8, prefix, "Testedgecount")) {
+            var records: cli.shell.Records = .{ .writer = writer };
+            for (0..cli.shell.max_records) |i| {
+                var token: [64]u8 = undefined;
+                const value = try std.fmt.bufPrint(&token, "Testedgecount-{d}", .{i});
+                try records.write(value, "");
+            }
+            try writer.flush();
+            return;
+        }
         var records: cli.shell.Records = .{ .writer = writer };
         var candidates: [32]cli.Candidate = undefined;
         const analysis = G.complete(
@@ -78,6 +103,12 @@ pub fn main(init: std.process.Init) !void {
             try emit(writer, .{ .value = token.buffered(), .description = candidate.description });
         }
         if (suggestions.value) |request| {
+            if (native and request.accepts(suggestions.scope, "Fish (printf SUBSTITUTED)") and
+                std.mem.startsWith(u8, "Fish (printf SUBSTITUTED)", request.prefix) and
+                request.source == .argument and request.source.argument.kind == .text)
+            {
+                try records.writeAttached(request.attachment, "Fish (printf SUBSTITUTED)", "Synthetic dynamic candidate");
+            }
             const values: []const []const u8 = switch (request.source) {
                 .argument => |arg| if (arg.kind == .text)
                     &.{

@@ -19,8 +19,8 @@ Contextual help and human diagnostics write directly to a caller-owned writer.
 They share the parser's declarations and canonical scope, with optional ANSI
 styling and an automatic color policy for a selected stream. The shared partial
 parser provides static completion candidates and typed dynamic-value requests.
-A bounded completion transport and native Bash adapter are available. Other
-shell adapters, introspection and general-purpose terminal presentation remain
+A bounded completion transport and native Bash and Fish adapters are available.
+Other shell adapters, introspection and general-purpose terminal presentation remain
 future work.
 See [grammar contract](docs/grammar.md) for exact semantics and
 [decision log](decisionlog.md) for the project's direction.
@@ -122,10 +122,27 @@ The optional `zig build bash-test` step drives real Readline in a private PTY
 and checks the resulting process argv, including hostile metacharacters.
 It requires Bash and Python 3 but no additional Python packages.
 
+### Fish completion
+
+Generate registration with `try cli.shell.writeFish("demo", writer)`, then
+source the script explicitly in Fish. It uses the same offline endpoint
+and bounded response format as Bash. Fish handles literal tokenization and
+insertion, including candidate descriptions. The adapter admits only a
+literal simple command prefix and refuses expansion-dependent input.
+
+Fish supplies a synthetic completion prefix through the token being edited;
+the real cursor and later arguments remain under Fish's native completion
+ownership. Mid-token and earlier-token edits are qualified with exact argv
+receipts, including preservation of later arguments.
+
+The optional `zig build fish-test` step uses native completion queries and an
+isolated interactive PTY. It requires Fish and Python 3, not additional
+Python packages or user configuration.
+
 The optional `zig build shell-test` step runs a non-installed synthetic
 executable through Bash, Fish, Zsh, PowerShell, POSIX sh and Nushell using
 Python 3 as the test driver. It qualifies exact argument and fixture-result
-transport, not native interactive completion registration. No shell profile
+transport; the native Bash and Fish gates are separate. No shell profile
 or installed executable is changed.
 
 ## Development

@@ -76,3 +76,17 @@ Readline word-break settings remain unchanged. A bounded read plus provider
 exit status and full framing validation prevent partial response publication.
 Real PTY insertion and refusal tests cover this boundary. No profile or
 consumer is migrated.
+
+## D0007 | 2026-12-14 | Native Fish adapter
+
+Reuse completion wire v1 unchanged and register native Fish argument
+completions. Fish owns insertion and descriptions; the adapter guards the
+exposed literal prefix before native tokenization, with no evaluation or
+product dispatch. Bound the response read with a success-only NUL fence,
+pipeline status and complete record validation. Preserve the existing Bash
+contract. Share only the private PTY I/O mechanics between test drivers.
+
+Fish supplies a synthetic prefix ending at the edited token, not necessarily
+the physical end of the buffer. The actual native insertion proof retains
+later arguments. Do not claim physical end-of-line enforcement for Fish.
+No shell profile or consumer is migrated.

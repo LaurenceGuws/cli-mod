@@ -77,12 +77,23 @@ pub fn validField(bytes: []const u8) bool {
 /// Generate a sourceable Bash v1 registration for one literal executable name.
 /// No profile is edited. Invalid names leave the borrowed writer untouched.
 pub fn writeBash(program: []const u8, writer: *Writer) (error{InvalidProgram} || Writer.Error)!void {
-    if (program.len == 0 or !std.ascii.isAlphanumeric(program[0])) return error.InvalidProgram;
-    for (program) |byte| {
-        if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_' and byte != '.') {
-            return error.InvalidProgram;
-        }
-    }
+    if (!validProgram(program)) return error.InvalidProgram;
     try writer.writeAll(@embedFile("bash.sh"));
     try writer.print("complete -o noquote -o nosort -F _cli_mod_complete_v1 -- {s}\n", .{program});
+}
+
+/// Generate a sourceable Fish v1 registration for one literal executable name.
+/// No profile is edited. Invalid names leave the borrowed writer untouched.
+pub fn writeFish(program: []const u8, writer: *Writer) (error{InvalidProgram} || Writer.Error)!void {
+    if (!validProgram(program)) return error.InvalidProgram;
+    try writer.writeAll(@embedFile("fish.fish"));
+    try writer.print("complete -c {s} -f -k -a '(_cli_mod_fish_complete_v1 {s})'\n", .{ program, program });
+}
+
+fn validProgram(program: []const u8) bool {
+    if (program.len == 0 or !std.ascii.isAlphanumeric(program[0])) return false;
+    for (program) |byte| {
+        if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_' and byte != '.') return false;
+    }
+    return true;
 }
