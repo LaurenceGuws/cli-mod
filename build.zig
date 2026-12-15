@@ -67,6 +67,13 @@ pub fn build(b: *std.Build) void {
         "invalid CLI omitted option value",
         "CLI prefix-only option needs an inherited non-executable group option",
         "CLI prefix-only option needs an inherited non-executable group option",
+        "CLI leading forwarding cannot require local inputs",
+        "CLI leading forwarding cannot require local inputs",
+        "options on a non-executable CLI group must be inherited",
+        "invalid CLI command description",
+        "invalid CLI option declaration",
+        "invalid CLI positional declaration",
+        "invalid CLI example",
     };
     for (invalid_cases, 0..) |message, index| {
         const scenario = b.addOptions();

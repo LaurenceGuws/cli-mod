@@ -169,11 +169,11 @@ pub fn Grammar(comptime Action: type) type {
             arguments: []const Argument = &.{},
             forward: bool = false,
             examples: []const []const u8 = &.{},
-            /// Applies in this scope and all descendants; names must be visible here.
+            /// Applies here and, if both operands are inherited, in descendants.
             relations: []const Relation = &.{},
             /// Optional root-only override of standalone version option spellings.
             version_options: ?[]const []const u8 = null,
-            /// Restrict the delimiter to before any explicit input, or forbid it.
+            /// Restrict the delimiter to before any explicit input in this scope, or forbid it.
             delimiter: Delimiter = .anywhere,
             /// Help is available only before any explicit inputs in this scope.
             help_standalone: bool = false,
@@ -210,6 +210,16 @@ pub fn Grammar(comptime Action: type) type {
             /// Borrow the canonical path from this scope.
             pub fn path(self: *const Scope) []const *const Command {
                 return self.nodes[0..self.len];
+            }
+
+            /// Whether a relation declared at this path depth applies in the
+            /// selected scope. A local operand never binds a descendant's same-name option.
+            pub fn relationVisible(self: Scope, depth: usize, relation: Relation) bool {
+                if (depth + 1 == self.len) return true;
+                for (self.nodes[depth].options) |spec| {
+                    if (!spec.inherited and (eq(spec.name, relation.option) or eq(spec.name, relation.other))) return false;
+                }
+                return true;
             }
         };
 
@@ -349,6 +359,8 @@ pub fn Grammar(comptime Action: type) type {
             scope: Scope,
             bindings: []const Binding,
             positional_count: usize = 0,
+            // Binding index at scope selection; ancestor inputs do not consume local leading placement.
+            scope_start: usize = 0,
             literal: bool = false,
             forwarded: ?[]const []const u8 = null,
             pending: ?*const Option = null,
@@ -399,8 +411,9 @@ pub fn Grammar(comptime Action: type) type {
                     }
                 }
             }
-            for (scope.path()) |node| {
+            for (scope.path(), 0..) |node, depth| {
                 for (node.relations) |relation| {
+                    if (!scope.relationVisible(depth, relation)) continue;
                     if (relation.kind == .requires and countOption(state.bindings, relation.option) != 0 and
                         countOption(state.bindings, relation.other) == 0)
                     {
@@ -475,7 +488,7 @@ pub fn Grammar(comptime Action: type) type {
                 }
             }
             if (!state.literal) {
-                if (!optional_pending and state.positional_count == 0) {
+                if (!optional_pending and state.positional_count == 0 and !hasLocalOption(state.bindings)) {
                     for (state.scope.current().children) |*child| {
                         var child_scope = state.scope;
                         child_scope.nodes[child_scope.len] = child;
@@ -501,7 +514,7 @@ pub fn Grammar(comptime Action: type) type {
                         }
                     }
                     if (!literal_required and (!command.literal_arguments or argv.len == 0) and
-                        (!command.help_standalone or state.bindings.len == 0))
+                        (!command.help_standalone or state.bindings.len == state.scope_start))
                     {
                         collect.add(.{ .spelling = .{ .long = "help" }, .description = "Show this help" });
                         if (!optional_pending) collect.add(.{ .spelling = .{ .short = 'h' }, .description = "Show this help" });
@@ -512,7 +525,7 @@ pub fn Grammar(comptime Action: type) type {
                             collect.add(.{ .spelling = .{ .word = spelling }, .description = "Show the version" });
                         }
                     }
-                    if (!command.literal_arguments and (!command.positionals_first or requiredPositionalsPresent(command, state.positional_count)) and state.scope.current().action != null and delimiterAllowed(state.scope.current(), state.bindings.len) and
+                    if (!command.literal_arguments and (!command.positionals_first or requiredPositionalsPresent(command, state.positional_count)) and state.scope.current().action != null and delimiterAllowed(state.scope.current(), state.bindings.len - state.scope_start) and
                         (state.scope.current().forward or positionalAt(state.scope.current(), state.positional_count) != null))
                     {
                         collect.add(.{ .spelling = .{ .word = "--" }, .description = "End option parsing" });
@@ -585,6 +598,13 @@ pub fn Grammar(comptime Action: type) type {
             return true;
         }
 
+        fn hasLocalOption(bindings: []const Binding) bool {
+            for (bindings) |binding| {
+                if (binding.source == .option and !binding.source.option.inherited) return true;
+            }
+            return false;
+        }
+
         fn hasNonPrefixOption(bindings: []const Binding) bool {
             for (bindings) |binding| {
                 if (binding.source == .option and !binding.source.option.prefix_only) return true;
@@ -652,6 +672,7 @@ pub fn Grammar(comptime Action: type) type {
             var at: usize = 0;
             var used: usize = 0;
             var positional_count: usize = 0;
+            var scope_start: usize = 0;
             var literal = false;
             var forwarded: ?[]const []const u8 = null;
             var pending: ?*const Option = null;
@@ -660,7 +681,7 @@ pub fn Grammar(comptime Action: type) type {
                 const command = scope.current();
                 const literal_required = command.literal_required_positionals and !requiredPositionalsPresent(command, positional_count);
                 if (!literal_required and !literal and !command.literal_arguments and eq(word, "--")) {
-                    if (command.action == null or !delimiterAllowed(command, used) or
+                    if (command.action == null or !delimiterAllowed(command, used - scope_start) or
                         (command.positionals_first and !requiredPositionalsPresent(command, positional_count)))
                     {
                         return .{ .failure = fail(scope, .unexpected_delimiter, at, null) };
@@ -673,7 +694,7 @@ pub fn Grammar(comptime Action: type) type {
                     continue;
                 }
                 if (!literal_required and !literal and !command.literal_arguments and isHelp(word)) {
-                    if (command.help_standalone and used != 0) {
+                    if (command.help_standalone and used != scope_start) {
                         return .{ .failure = fail(scope, .unexpected_argument, at, null) };
                     }
                     if (at + 1 != argv.len) {
@@ -744,8 +765,14 @@ pub fn Grammar(comptime Action: type) type {
                 }
                 if (!literal and positional_count == 0) {
                     if (findChild(command, word)) |child| {
+                        // Do not reinterpret a local option as a descendant input, or
+                        // silently execute a different action after accepting it.
+                        if (hasLocalOption(scratch[scope_start..used])) {
+                            return .{ .failure = fail(scope, .unexpected_argument, at, null) };
+                        }
                         scope.nodes[scope.len] = child;
                         scope.len += 1;
+                        scope_start = used;
                         if (conflict(scope, scratch[0..used], null)) |relation| {
                             return .{ .failure = relationFailure(scope, .conflicting_options, at, relation) };
                         }
@@ -769,6 +796,7 @@ pub fn Grammar(comptime Action: type) type {
                 .scope = scope,
                 .bindings = scratch[0..used],
                 .positional_count = positional_count,
+                .scope_start = scope_start,
                 .literal = literal,
                 .forwarded = forwarded,
                 .pending = pending,
@@ -788,9 +816,9 @@ pub fn Grammar(comptime Action: type) type {
         }
 
         fn conflict(scope: Scope, bindings: []const Binding, extra: ?[]const u8) ?Relation {
-            for (scope.path()) |node| {
+            for (scope.path(), 0..) |node, depth| {
                 for (node.relations) |relation| {
-                    if (relation.kind != .conflicts) continue;
+                    if (!scope.relationVisible(depth, relation) or relation.kind != .conflicts) continue;
                     const first = countOption(bindings, relation.option) != 0 or
                         (extra != null and eq(extra.?, relation.option));
                     const second = countOption(bindings, relation.other) != 0 or
@@ -879,6 +907,14 @@ pub fn Grammar(comptime Action: type) type {
             }
             if (node.version_options != null and parents.len != 0) @compileError("version options belong to the CLI root");
             if (node.forward and node.delimiter == .forbidden) @compileError("CLI forwarding requires a delimiter");
+            if (node.forward and node.delimiter == .leading) {
+                for (node.arguments) |argument| {
+                    if (argument.min != 0) @compileError("CLI leading forwarding cannot require local inputs");
+                }
+                for (node.options) |option| {
+                    if (option.required) @compileError("CLI leading forwarding cannot require local inputs");
+                }
+            }
             if (parents.len == 0) {
                 for (node.versionOptions(), 0..) |spelling, i| {
                     if (!validVersionOption(spelling)) @compileError("invalid CLI version option");
@@ -948,8 +984,8 @@ pub fn Grammar(comptime Action: type) type {
                 if (spec.prefix_only and (!spec.inherited or node.children.len == 0 or node.action != null)) {
                     @compileError("CLI prefix-only option needs an inherited non-executable group option");
                 }
-                if (node.children.len != 0 and !spec.inherited) {
-                    @compileError("options on a CLI group must be inherited");
+                if (node.children.len != 0 and node.action == null and !spec.inherited) {
+                    @compileError("options on a non-executable CLI group must be inherited");
                 }
                 for (node.options[0..i]) |previous| {
                     if (optionCollision(spec, previous)) @compileError("duplicate CLI option");
@@ -990,9 +1026,9 @@ pub fn Grammar(comptime Action: type) type {
                 for (node.relations[0..i]) |previous| {
                     validateRelationPair(relation, previous);
                 }
-                for (parents) |parent| {
+                for (parents, 0..) |parent, depth| {
                     for (parent.relations) |previous| {
-                        validateRelationPair(relation, previous);
+                        if (scope.relationVisible(depth, previous)) validateRelationPair(relation, previous);
                     }
                 }
             }
@@ -1114,11 +1150,7 @@ fn validLabel(label: []const u8) bool {
 }
 
 fn validPresentationText(text: []const u8) bool {
-    if (text.len == 0 or !std.unicode.utf8ValidateSlice(text)) return false;
-    for (text) |byte| {
-        if (byte < 32 or byte == 127) return false;
-    }
-    return true;
+    return text.len != 0 and shell.validField(text);
 }
 
 fn validateChoices(comptime kind: Kind, comptime choices: []const Choice) void {

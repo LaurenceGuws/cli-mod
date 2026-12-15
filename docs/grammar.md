@@ -16,9 +16,18 @@ action if no child matches. An exact child name or alias takes precedence
 before the first positional argument; after that, routing is fixed. The
 literal delimiter can explicitly bypass child selection.
 
-All options on nodes with children must be inherited. Inherited options normally can
-appear before, between or after command components and remain valid in the
-selected descendant. A non-executable group may opt an inherited option into
+All options on non-executable nodes with children must be inherited. An
+executable node with children may also declare non-inherited options for its
+direct action. Once such an option is explicitly admitted, an exact child
+name or alias before the first positional is rejected as unexpected_argument
+at that child token; it is not reinterpreted as positional data or silently
+passed to another action. Use the literal delimiter to bypass child matching.
+Local option spellings, defaults, required presence and relations involving
+local operands do not enter child scopes. A child can independently declare
+the same name or short spelling as a non-inherited ancestor option.
+
+Inherited options normally can appear before, between or after command
+components and remain valid in the selected descendant. A non-executable group may opt an inherited option into
 `prefix_only`: its spelling is admitted in the declaring group before selecting
 a child, never in descendants. Its explicit binding, default, required presence
 and relations retain ordinary inherited semantics. The declaring group's name
@@ -66,9 +75,13 @@ default; `max_occurrences` explicitly admits bounded repetitions.
   whether a forwarded tail is required and what it means.
 - A delimiter on a non-executable group is an error. A command's delimiter
   policy defaults to anywhere. Leading permits it only before explicit
-  inputs and requires literal mode for dash-prefixed positionals (including
+  inputs in the selected scope, including inherited options supplied there.
+  Earlier ancestor inputs do not consume the child's leading delimiter.
+  Leading requires literal mode for dash-prefixed positionals (including
   a single hyphen and negative decimals). Forbidden disallows the delimiter;
-  it cannot be combined with forwarding.
+  it cannot be combined with forwarding. Leading forwarding cannot coexist
+  with required positionals or required options declared on that executable
+  node, because forwarding would make those inputs unreachable.
 
 ## Literal positional scopes and required children
 
@@ -158,7 +171,10 @@ independent.
 
 A command may declare pairwise `relations` between two distinct canonical
 option names visible in that scope. A conflict is symmetric; a requirement
-is directed. Relations apply in their declaring command and descendants.
+is directed. Relations apply in their declaring command and descendants only
+while both original operands remain visible. A relation with a local operand
+never applies to a descendant, even if that descendant independently declares
+an option with the same name.
 Compile-time validation rejects unknown names, self-relations, duplicate
 relations (including reversed conflicts and ancestor duplicates), directly
 contradictory conflict/require pairs and conflicts between two explicitly
@@ -190,7 +206,9 @@ or alias command path resolves scoped help without admitting arguments.
 A final --help or -h in the normal parse selects the current scope without
 requiring missing positionals or options. Earlier invalid syntax is still an
 error. A command with help_standalone=true refuses a help flag after
-explicit inputs have been admitted; the help-path form remains available. A literal or forwarded help token is data, not a help request.
+explicit inputs have been admitted in that selected scope; options admitted
+before selecting it do not prevent standalone help. The help-path form remains
+available. A literal or forwarded help token is data, not a help request.
 
 Parsing a group with no action and no child also selects scoped help.
 A help/version result does not execute a command. Help rendering consumes the
@@ -218,8 +236,10 @@ The caller may inspect the original argv and decide what can safely be shown.
 
 ## Help and diagnostics
 
-The command descriptions, option descriptions and optional command examples
-are nonempty single-line UTF-8 without ASCII control bytes or DEL. Positional
+The command, option and positional descriptions and optional command examples
+are nonempty single-line UTF-8. They reject C0/C1 controls, DEL and Unicode
+line/paragraph separators, using the same field validation as completion
+records. Ordinary Unicode prose remains valid. Positional
 labels and optional valued-option value_name labels are nonempty graphic
 ASCII without brackets, angle brackets or vertical bars. A flag cannot
 declare a value label. These restrictions make grammar labels suitable for
@@ -228,6 +248,9 @@ plain or ANSI rendering and are checked at compile time.
 Help is generated from a parser-resolved scope. It uses canonical names,
 lists aliases and visible inherited options, includes required options in
 usage and distinguishes direct executable groups from subcommand selection.
+An executable group's direct-only options are labelled as such and omitted
+from the subcommand usage line. Descendant help omits ancestor-local options
+and relations.
 Positionals show their declared type and cardinality; an optional forwarding
 tail and literal delimiter behavior are described where applicable. A valued
 option's display label defaults to TEXT, INT or UINT; changing that label
@@ -338,8 +361,8 @@ resident, or success of a product operation.
 
 Each declaration appears once at its owning path. To resolve visible
 options for a selected path, place prefix-only options at their declaring scope before the child; concatenate other inherited options of strict
-ancestors in path order, then all options at the selected node. All
-relations at ancestors and the selected node apply. Positional arguments
+ancestors in path order, then all options at the selected node. Relations at ancestors apply only if both original operands remain visible;
+relations at the selected node apply. Positional arguments
 belong only to the selected node. Direct children are records extending
 the path by exactly one segment. Arrays preserve declaration order;
 empty collections are encoded as empty arrays, not omitted fields.
@@ -409,7 +432,8 @@ full admission. Completion never authorizes execution.
 Static candidates are ordered by declaration: child names and aliases,
 visible options with remaining occurrence capacity and no immediate conflict,
 then applicable help/version and literal-delimiter tokens. Children whose
-relations immediately conflict with admitted inherited options are omitted.
+relations immediately conflict with admitted inherited options are omitted,
+as are all children after an explicit local option on an executable group.
 They match the unfinished token by exact, case-sensitive prefix and fit within
 the remaining byte budget. The caller supplies a candidate slice; insufficient
 capacity returns candidate_storage_exhausted, with no published partial result.

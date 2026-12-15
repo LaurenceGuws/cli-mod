@@ -156,6 +156,13 @@ const root: G.Command = switch (scenario) {
     } },
     42 => .{ .name = "app", .description = "App", .action = .run, .options = &.{.{ .name = "seat", .description = "Seat", .inherited = true, .prefix_only = true }} },
     43 => .{ .name = "app", .description = "App", .options = &.{.{ .name = "seat", .description = "Seat", .prefix_only = true }}, .children = &.{.{ .name = "child", .description = "Child", .action = .run }} },
+    44 => .{ .name = "app", .description = "App", .action = .run, .positionals_first = true, .forward = true, .delimiter = .leading, .arguments = &.{.{ .name = "TARGET", .description = "Target" }} },
+    45 => .{ .name = "app", .description = "App", .action = .run, .forward = true, .delimiter = .leading, .options = &.{.{ .name = "id", .description = "ID", .required = true }} },
+    46 => .{ .name = "app", .description = "App", .options = &.{.{ .name = "local", .description = "Local" }}, .children = &.{.{ .name = "child", .description = "Child", .action = .run }} },
+    47 => .{ .name = "app", .description = "First\u{85}second", .action = .run },
+    48 => .{ .name = "app", .description = "App", .action = .run, .options = &.{.{ .name = "path", .description = "First\u{2028}second" }} },
+    49 => .{ .name = "app", .description = "App", .action = .run, .arguments = &.{.{ .name = "VALUE", .description = "First\u{2029}second", .choices = &.{.{ .value = "literal" }} }} },
+    50 => .{ .name = "app", .description = "App", .action = .run, .examples = &.{"First\u{9b}second"} },
     else => @compileError("unknown negative test scenario"),
 };
 

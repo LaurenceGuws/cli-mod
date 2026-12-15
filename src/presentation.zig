@@ -73,7 +73,7 @@ pub fn writeHelp(
     for (scope.path(), 0..) |node, depth| {
         for (node.options) |option| {
             const inherited = depth + 1 != scope.len;
-            if (!inherited or option.inherited) try optionRow(w, style, option, inherited);
+            if (!inherited or option.inherited) try optionRow(w, style, option, inherited, node.children.len != 0 and !option.inherited);
         }
     }
     if ((!command.literal_arguments and !command.literal_required_positionals) or scope.len == 1) {
@@ -100,12 +100,13 @@ pub fn writeHelp(
     }
 
     var has_relations = false;
-    for (scope.path()) |node| {
-        if (node.relations.len != 0 and !has_relations) {
-            try section(w, style, "Constraints:");
-            has_relations = true;
-        }
+    for (scope.path(), 0..) |node, depth| {
         for (node.relations) |relation| {
+            if (!scope.relationVisible(depth, relation)) continue;
+            if (!has_relations) {
+                try section(w, style, "Constraints:");
+                has_relations = true;
+            }
             try w.print("  --{s} {s} --{s}\n", .{
                 relation.option,
                 if (relation.kind == .conflicts) "conflicts with" else "requires",
@@ -249,7 +250,7 @@ fn usage(comptime G: type, scope: G.Scope, w: *Writer, style: Style, group: bool
     var optional = false;
     for (scope.path(), 0..) |node, depth| {
         for (node.options) |option| {
-            if (option.prefix_only or (depth + 1 != scope.len and !option.inherited)) continue;
+            if (option.prefix_only or (!option.inherited and (group or depth + 1 != scope.len))) continue;
             if (!option.required) {
                 optional = true;
                 continue;
@@ -315,7 +316,7 @@ fn simpleRow(w: *Writer, style: Style, label: []const u8, description: []const u
     try w.print("{s}\n", .{description});
 }
 
-fn optionRow(w: *Writer, style: Style, option: cli.Option, inherited: bool) Error!void {
+fn optionRow(w: *Writer, style: Style, option: cli.Option, inherited: bool, direct_only: bool) Error!void {
     try beginLabel(w, style);
     var width = 2 + option.name.len;
     if (option.short) |short| {
@@ -359,7 +360,11 @@ fn optionRow(w: *Writer, style: Style, option: cli.Option, inherited: bool) Erro
     if (option.required) try w.writeAll("; required");
     if (option.prefix_only) {
         try w.writeAll("; before subcommand only");
-    } else if (inherited) try w.writeAll("; inherited");
+    } else if (inherited) {
+        try w.writeAll("; inherited");
+    } else if (direct_only) {
+        try w.writeAll("; direct action only");
+    }
     try w.writeByte('\n');
 }
 

@@ -10,7 +10,7 @@ semantic validation, execution, output schemas and exit status policy.
 ## Current scope
 
 The initial parser supports nested commands and aliases, executable command
-groups, inherited and prefix-only group options, flags, text and decimal integers, required options,
+groups, direct-action-local, inherited and prefix-only group options, flags, text and decimal integers, required options,
 bounded positional arguments, closed text choices, enum-derived choices,
 constant option defaults, optional separate option values, bounded repeated options, configurable root version
 spellings, literal and ordered positional scopes and required children, strict token
@@ -87,6 +87,11 @@ const profile: cli.Option = .{
 };
 ```
 
+An executable node with children can declare non-inherited options for its
+direct action. These are absent from child help, completion and invocation.
+An explicitly supplied local option prevents subsequent child selection
+with a syntax error, rather than leaking its value into another action.
+
 An inherited option on a non-executable group may set `prefix_only = true`.
 Its value must be admitted before selecting a child, but the resulting binding,
 constant default, requirements and relations remain visible to the descendant.
@@ -112,7 +117,7 @@ example `.{ .kind = .conflicts, .option = "file", .other = "stdout" }`
 or `.{ .kind = .requires, .option = "x", .other = "y" }`.
 Conflicts are symmetric, requirements directed, and both refer to canonical
 option names visible in the declaring scope. Relations also apply to
-descendants. Missing dependencies are checked at final invocation; partial
+descendants while both original operands remain visible. Missing dependencies are checked at final invocation; partial
 completion still offers available dependency options. Domain semantics
 remain the consumer's responsibility.
 

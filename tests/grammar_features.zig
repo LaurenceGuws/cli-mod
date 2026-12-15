@@ -574,3 +574,176 @@ test "prefix-only options remain bound after child selection without accepting l
     try Prefix.writeSchema(&prefix_root, .{}, &writer);
     try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"inherited\":true,\"prefix_only\":true") != null);
 }
+
+const Launcher = cli.Grammar(enum { launch, completion, shadow });
+const launcher_root: Launcher.Command = .{
+    .name = "launcher",
+    .description = "Launch or generate shell completion",
+    .action = .launch,
+    .forward = true,
+    .options = &.{
+        .{ .name = "profile", .description = "Launch profile", .kind = .text, .default_value = .{ .text = "local" } },
+        .{ .name = "cwd", .description = "Launch directory", .kind = .text, .value_name = "DIRECTORY" },
+        .{ .name = "shared", .description = "Shared mode", .inherited = true },
+        .{ .name = "trace", .description = "Trace", .inherited = true },
+    },
+    .relations = &.{
+        .{ .kind = .requires, .option = "shared", .other = "profile" },
+        .{ .kind = .conflicts, .option = "profile", .other = "cwd" },
+        .{ .kind = .conflicts, .option = "shared", .other = "trace" },
+    },
+    .children = &.{
+        .{ .name = "completion", .description = "Shell completion", .action = .completion, .delimiter = .forbidden, .arguments = &.{.{ .name = "SHELL", .description = "Shell", .choices = &.{.{ .value = "fish" }} }} },
+        .{ .name = "shadow", .description = "Independent child options", .action = .shadow, .options = &.{
+            .{ .name = "profile", .description = "Independent profile", .kind = .text },
+            .{ .name = "cwd", .description = "Independent directory", .kind = .text },
+        }, .relations = &.{.{ .kind = .requires, .option = "cwd", .other = "profile" }} },
+    },
+};
+
+test "executable group local options never leak into a selected child" {
+    var scratch: [16]cli.Binding = undefined;
+    var candidates: [32]cli.Candidate = undefined;
+    const direct = Launcher.parse(&launcher_root, &.{ "--profile", "remote", "--", "editor", "--help", "", "--" }, &scratch, .{}).invoke;
+    try std.testing.expect(direct.action == .launch);
+    try std.testing.expectEqualStrings("remote", direct.option("profile").?.text);
+    try std.testing.expectEqual(@as(usize, 4), direct.forwarded.len);
+    for (direct.forwarded, [_][]const u8{ "editor", "--help", "", "--" }) |actual, wanted| try std.testing.expectEqualStrings(wanted, actual);
+    const no_args = Launcher.parse(&launcher_root, &.{}, &scratch, .{}).invoke;
+    try std.testing.expectEqualStrings("local", no_args.effectiveOption("profile").?.text);
+    const before_child = Launcher.parse(&launcher_root, &.{ "--profile", "remote", "completion", "fish" }, &scratch, .{}).failure;
+    try std.testing.expectEqual(cli.Code.unexpected_argument, before_child.code);
+    try std.testing.expectEqual(@as(?usize, 2), before_child.index);
+    try std.testing.expectEqualStrings("launcher", before_child.scope.current().name);
+    try std.testing.expectEqual(cli.Code.unknown_option, Launcher.parse(&launcher_root, &.{ "completion", "fish", "--cwd", "/" }, &scratch, .{}).failure.code);
+    const child = Launcher.parse(&launcher_root, &.{ "--shared", "completion", "fish" }, &scratch, .{}).invoke;
+    try std.testing.expect(child.action == .completion);
+    try std.testing.expect(child.option("shared") != null);
+    try std.testing.expect(child.effectiveOption("profile") == null);
+    try std.testing.expectEqual(cli.Code.required_by_option, Launcher.parse(&launcher_root, &.{"--shared"}, &scratch, .{}).failure.code);
+    try std.testing.expectEqual(cli.Code.conflicting_options, Launcher.parse(&launcher_root, &.{ "--shared", "completion", "fish", "--trace" }, &scratch, .{}).failure.code);
+    try std.testing.expect(Launcher.parse(&launcher_root, &.{ "shadow", "--profile", "child", "--cwd", "/" }, &scratch, .{}) == .invoke);
+    try std.testing.expectEqual(cli.Code.required_by_option, Launcher.parse(&launcher_root, &.{ "shadow", "--cwd", "/" }, &scratch, .{}).failure.code);
+    try std.testing.expectEqual(cli.Code.conflicting_options, Launcher.parse(&launcher_root, &.{ "--profile", "root", "--cwd", "/" }, &scratch, .{}).failure.code);
+
+    const root_options = Launcher.complete(&launcher_root, &.{}, "--pr", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 1), root_options.candidates.len);
+    const no_child = Launcher.complete(&launcher_root, &.{ "--profile", "remote" }, "comp", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 0), no_child.candidates.len);
+    const child_options = Launcher.complete(&launcher_root, &.{"completion"}, "--pr", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 0), child_options.candidates.len);
+    const shadow_options = Launcher.complete(&launcher_root, &.{ "shadow", "--profile", "child" }, "--cw", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 1), shadow_options.candidates.len);
+    const child_choice = Launcher.complete(&launcher_root, &.{ "--shared", "completion" }, "fi", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 1), child_choice.candidates.len);
+
+    var bytes: [8192]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    try Launcher.writeHelp(Launcher.parse(&launcher_root, &.{"--help"}, &scratch, .{}).help, &writer, .plain);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "Launch profile; default: \"local\"; direct action only") != null);
+    writer = .fixed(&bytes);
+    try Launcher.writeHelp(Launcher.parse(&launcher_root, &.{ "help", "completion" }, &scratch, .{}).help, &writer, .plain);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "--profile") == null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "--cwd") == null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "--shared conflicts with --trace") != null);
+    writer = .fixed(&bytes);
+    try Launcher.writeSchema(&launcher_root, .{}, &writer);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"name\":\"profile\",\"short\":null,\"description\":\"Launch profile\",\"kind\":\"text\",\"value_name\":null,\"required\":false,\"inherited\":false") != null);
+}
+
+const required_launcher: Launcher.Command = .{
+    .name = "launch",
+    .description = "Required only for direct action",
+    .action = .launch,
+    .options = &.{.{ .name = "id", .description = "Initial identifier", .kind = .text, .required = true }},
+    .children = &.{.{ .name = "completion", .description = "Completion", .action = .completion }},
+};
+
+test "required direct option appears only in executable usage" {
+    var scratch: [8]cli.Binding = undefined;
+    try std.testing.expectEqual(cli.Code.missing_option, Launcher.parse(&required_launcher, &.{}, &scratch, .{}).failure.code);
+    try std.testing.expect(Launcher.parse(&required_launcher, &.{"completion"}, &scratch, .{}) == .invoke);
+    var bytes: [4096]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    try Launcher.writeHelp(Launcher.parse(&required_launcher, &.{"--help"}, &scratch, .{}).help, &writer, .plain);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "  launch --id TEXT\n  launch <COMMAND>\n") != null);
+}
+
+const Scoped = cli.Grammar(enum { scan, forward });
+const scoped_root: Scoped.Command = .{
+    .name = "scoped",
+    .description = "Scoped input placement",
+    .options = &.{
+        .{ .name = "socket", .description = "Socket", .kind = .text, .required = true, .inherited = true, .prefix_only = true },
+        .{ .name = "global", .description = "Global", .inherited = true },
+    },
+    .children = &.{
+        .{ .name = "scan", .description = "Scan", .action = .scan, .delimiter = .leading, .help_standalone = true, .arguments = &.{.{ .name = "PATH", .description = "Path" }}, .options = &.{.{ .name = "flag", .description = "Flag" }} },
+        .{ .name = "forward", .description = "Forward", .action = .forward, .delimiter = .leading, .forward = true },
+    },
+};
+
+test "leading delimiter and standalone help count inputs in the selected scope" {
+    var scratch: [16]cli.Binding = undefined;
+    var candidates: [16]cli.Candidate = undefined;
+    const actual = Scoped.parse(&scoped_root, &.{ "--socket", "owner", "--global", "scan", "--", "-file" }, &scratch, .{}).invoke;
+    try std.testing.expectEqualStrings("-file", actual.argument(0).?.text);
+    try std.testing.expectEqualStrings("owner", actual.option("socket").?.text);
+    for ([_][]const []const u8{
+        &.{ "--socket", "owner", "scan", "--global", "--", "-file" },
+        &.{ "--socket", "owner", "scan", "--flag", "--", "-file" },
+        &.{ "--socket", "owner", "scan", "path", "--", "-file" },
+    }) |argv| try std.testing.expectEqual(cli.Code.unexpected_delimiter, Scoped.parse(&scoped_root, argv, &scratch, .{}).failure.code);
+    try std.testing.expect(Scoped.parse(&scoped_root, &.{ "--socket", "owner", "scan", "--help" }, &scratch, .{}) == .help);
+    try std.testing.expectEqual(cli.Code.unexpected_argument, Scoped.parse(&scoped_root, &.{ "--socket", "owner", "scan", "--flag", "--help" }, &scratch, .{}).failure.code);
+    const suggestions = Scoped.complete(&scoped_root, &.{ "--socket", "owner", "scan" }, "--", &scratch, &candidates, .{}).suggestions;
+    var leading = false;
+    var help = false;
+    for (suggestions.candidates) |candidate| {
+        var buf: [64]u8 = undefined;
+        var writer = std.Io.Writer.fixed(&buf);
+        try candidate.writeValue(&writer);
+        if (std.mem.eql(u8, writer.buffered(), "--")) leading = true;
+        if (std.mem.eql(u8, writer.buffered(), "--help")) help = true;
+    }
+    try std.testing.expect(leading and help);
+    const late = Scoped.complete(&scoped_root, &.{ "--socket", "owner", "scan", "--flag" }, "--", &scratch, &candidates, .{}).suggestions;
+    for (late.candidates) |candidate| {
+        var buf: [64]u8 = undefined;
+        var writer = std.Io.Writer.fixed(&buf);
+        try candidate.writeValue(&writer);
+        try std.testing.expect(!std.mem.eql(u8, writer.buffered(), "--") and !std.mem.eql(u8, writer.buffered(), "--help"));
+    }
+    const forward = Scoped.parse(&scoped_root, &.{ "--socket", "owner", "forward", "--", "x", "" }, &scratch, .{}).invoke;
+    try std.testing.expectEqual(@as(usize, 2), forward.forwarded.len);
+    try std.testing.expectEqualStrings("", forward.forwarded[1]);
+}
+
+const Hc = cli.Grammar(enum { scan });
+const hc_shape: Hc.Command = .{
+    .name = "hc",
+    .description = "HC shape",
+    .version_options = &.{ "-v", "--version" },
+    .delimiter = .forbidden,
+    .children = &.{.{ .name = "debris", .description = "Debris", .children = &.{.{
+        .name = "scan",
+        .description = "Scan",
+        .action = .scan,
+        .delimiter = .forbidden,
+        .options = &.{
+            .{ .name = "path", .description = "Path", .kind = .text, .required = true, .max_occurrences = 12, .value_syntax = .next_literal },
+            .{ .name = "json", .description = "JSON" },
+        },
+    }} }},
+};
+
+test "HC repeatable option shape generates exactly one help candidate" {
+    var scratch: [16]cli.Binding = undefined;
+    var candidates: [16]cli.Candidate = undefined;
+    const s = Hc.complete(&hc_shape, &.{ "debris", "scan" }, "--", &scratch, &candidates, .{}).suggestions;
+    var bytes: [4096]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    var records: cli.shell.Records = .{ .writer = &writer };
+    for (s.candidates) |candidate| try records.writeStatic(candidate);
+    try std.testing.expectEqualStrings("--path\tPath\n--json\tJSON\n--help\tShow this help\n", writer.buffered());
+}

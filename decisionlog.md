@@ -297,3 +297,23 @@ Help anchors the spelling to the declaring group and completion uses the
 scanner's same availability rule. Discovery adds an optional boolean; no
 default schema changes, product-specific actions, or runtime behavior enter
 the library.
+
+## D0021 | 2026-12-15 | Executable group local admission and scope hygiene
+
+Howl needs direct launch options alongside an offline completion child. Allow
+non-inherited options on executable nodes with children, while retaining the
+inherited-only rule for non-executable groups. Keep child precedence explicit:
+a child token following an admitted local option fails rather than silently
+changing actions or reinterpreting data. Local options, defaults, required
+presence and relations do not cross a child boundary, even when a separately
+declared descendant option uses the same spelling. Direct and subcommand usage
+lines and completion reflect that distinction without a new discovery field.
+
+Scope-local leading-delimiter and standalone-help placement count inputs since
+selecting the command, not already-admitted ancestor bindings. Reject leading
+forwarding with required inputs declared on the same node; such forwarding is
+unreachable. Apply the completion wire's control-free field validation to all
+authored presentation strings so validated static suggestions serialize.
+Preserve existing prefix-only and inherited-only grammars, v1 schema, exact
+forwarded argv and consumer pins. Capture the HC reported duplicate-help shape
+as an exact regression; do not introduce generic deduplication absent evidence.
