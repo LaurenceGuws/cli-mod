@@ -284,3 +284,16 @@ retain occurrence and conflict checks, expose bracketed value help and
 an additive lossless discovery field, and offer appropriate long option
 or value candidates in partial admission. No product mutation or
 installed release change is implied.
+
+## D0020 | 2026-12-15 | Prefix-only inherited group options
+
+WMIO's explicit attachment selects a compositor incarnation only before the
+operation. Introduce an opt-in inherited group option that is syntactically
+admitted only before its child, while retaining explicit bindings, defaults,
+requirements and relations in the descendant. Restrict it to non-executable
+groups to avoid ambiguity about positional admission in executable groups.
+Prefix-only ancestors do not break ordered or literal positional leaves.
+Help anchors the spelling to the declaring group and completion uses the
+scanner's same availability rule. Discovery adds an optional boolean; no
+default schema changes, product-specific actions, or runtime behavior enter
+the library.

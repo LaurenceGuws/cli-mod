@@ -510,3 +510,67 @@ test "optional literal next help and discovery describe present omitted value" {
     try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"value_if_omitted\":100,\"default_value\":null") != null);
     try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"value_if_omitted\":\"auto\",\"default_value\":\"none\"") != null);
 }
+
+const Prefix = cli.Grammar(enum { move, lookup, nested });
+const prefix_root: Prefix.Command = .{
+    .name = "prefix",
+    .description = "Prefix-only inherited options",
+    .options = &.{
+        .{ .name = "seat", .description = "Seat path", .kind = .text, .value_name = "PATH", .inherited = true, .prefix_only = true, .value_syntax = .next_literal, .default_value = .{ .text = "physical" } },
+    },
+    .children = &.{
+        .{
+            .name = "move",
+            .description = "Move",
+            .action = .move,
+            .positionals_first = true,
+            .literal_required_positionals = true,
+            .help_standalone = true,
+            .delimiter = .forbidden,
+            .arguments = &.{ .{ .name = "X", .description = "X", .kind = .signed }, .{ .name = "Y", .description = "Y", .kind = .signed } },
+            .options = &.{.{ .name = "speed", .description = "Speed", .kind = .unsigned, .value_syntax = .next_literal }},
+        },
+        .{ .name = "lookup", .description = "Lookup", .action = .lookup, .literal_arguments = true, .arguments = &.{.{ .name = "TEXT", .description = "Literal" }} },
+        .{ .name = "group", .description = "Nested group", .options = &.{.{ .name = "scope", .description = "Scope", .prefix_only = true, .inherited = true, .required = true }}, .children = &.{.{ .name = "leaf", .description = "Leaf", .action = .nested }} },
+    },
+};
+
+test "prefix-only options remain bound after child selection without accepting late spelling" {
+    var scratch: [16]cli.Binding = undefined;
+    var candidates: [16]cli.Candidate = undefined;
+    const parsed = Prefix.parse(&prefix_root, &.{ "--seat", "--help", "move", "-1", "2", "--speed", "5" }, &scratch, .{}).invoke;
+    try std.testing.expectEqualStrings("--help", parsed.option("seat").?.text);
+    try std.testing.expectEqual(@as(i64, -1), parsed.argument(0).?.signed);
+    try std.testing.expectEqual(@as(u64, 5), parsed.option("speed").?.unsigned);
+    const absent = Prefix.parse(&prefix_root, &.{ "move", "1", "2" }, &scratch, .{}).invoke;
+    try std.testing.expectEqualStrings("physical", absent.effectiveOption("seat").?.text);
+    const literal = Prefix.parse(&prefix_root, &.{ "--seat", "private", "lookup", "--seat" }, &scratch, .{}).invoke;
+    try std.testing.expectEqualStrings("private", literal.option("seat").?.text);
+    try std.testing.expectEqualStrings("--seat", literal.argument(0).?.text);
+    try std.testing.expectEqual(cli.Code.unknown_option, Prefix.parse(&prefix_root, &.{ "move", "1", "2", "--seat", "private" }, &scratch, .{}).failure.code);
+    try std.testing.expectEqual(cli.Code.unknown_option, Prefix.parse(&prefix_root, &.{ "group", "--seat", "private", "--scope", "leaf" }, &scratch, .{}).failure.code);
+    try std.testing.expectEqual(cli.Code.missing_option, Prefix.parse(&prefix_root, &.{ "group", "leaf" }, &scratch, .{}).failure.code);
+    try std.testing.expect(Prefix.parse(&prefix_root, &.{ "--seat", "private", "group", "--scope", "leaf" }, &scratch, .{}) == .invoke);
+    try std.testing.expectEqual(cli.Code.unknown_option, Prefix.parse(&prefix_root, &.{ "group", "leaf", "--scope" }, &scratch, .{}).failure.code);
+    try std.testing.expect(Prefix.parse(&prefix_root, &.{ "--seat", "private", "--seat", "other", "move", "1", "2" }, &scratch, .{}) == .failure);
+    try std.testing.expect(Prefix.parse(&prefix_root, &.{ "--seat=private", "move", "1", "2" }, &scratch, .{}) == .failure);
+    const root_suggestions = Prefix.complete(&prefix_root, &.{}, "--sea", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 1), root_suggestions.candidates.len);
+    const values = Prefix.complete(&prefix_root, &.{"--seat"}, "--help", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expect(values.value.?.accepts(values.scope, "--help"));
+    const child_suggestions = Prefix.complete(&prefix_root, &.{ "move", "1", "2" }, "--sea", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 0), child_suggestions.candidates.len);
+    const coordinates = Prefix.complete(&prefix_root, &.{ "--seat", "private", "move" }, "-1", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expect(coordinates.value.?.accepts(coordinates.scope, "-1"));
+    const later = Prefix.complete(&prefix_root, &.{ "--seat", "private", "move", "1", "2" }, "--sp", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 1), later.candidates.len);
+    var bytes: [8192]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    const help = Prefix.parse(&prefix_root, &.{ "help", "move" }, &scratch, .{}).help;
+    try Prefix.writeHelp(help, &writer, .plain);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "prefix [--seat PATH] move X Y [OPTIONS]") != null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "before subcommand only") != null);
+    writer = .fixed(&bytes);
+    try Prefix.writeSchema(&prefix_root, .{}, &writer);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"inherited\":true,\"prefix_only\":true") != null);
+}

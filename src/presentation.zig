@@ -223,12 +223,33 @@ fn path(comptime G: type, scope: G.Scope, w: *Writer, style: Style) Error!void {
 fn usage(comptime G: type, scope: G.Scope, w: *Writer, style: Style, group: bool) Error!void {
     const command = scope.current();
     try w.writeAll("  ");
-    try path(G, scope, w, style);
+    // Preserve the canonical path presentation unless prefix placement must be shown.
+    var has_prefix = false;
+    for (scope.path()) |node| {
+        for (node.options) |option| {
+            if (option.prefix_only) has_prefix = true;
+        }
+    }
+    if (!has_prefix) {
+        try path(G, scope, w, style);
+    } else for (scope.path(), 0..) |node, i| {
+        if (i != 0) try w.writeByte(' ');
+        if (style == .ansi) try w.writeAll("\x1b[36m");
+        try w.writeAll(node.name);
+        if (style == .ansi) try w.writeAll("\x1b[0m");
+        for (node.options) |option| {
+            if (!option.prefix_only) continue;
+            if (!option.required) try w.writeAll(" [") else try w.writeByte(' ');
+            try w.print("--{s}", .{option.name});
+            if (option.kind != .flag) try w.print(" {s}", .{valueName(option)});
+            if (!option.required) try w.writeByte(']');
+        }
+    }
     if (command.positionals_first and !group) try usageArguments(command.arguments, w);
     var optional = false;
     for (scope.path(), 0..) |node, depth| {
         for (node.options) |option| {
-            if (depth + 1 != scope.len and !option.inherited) continue;
+            if (option.prefix_only or (depth + 1 != scope.len and !option.inherited)) continue;
             if (!option.required) {
                 optional = true;
                 continue;
@@ -336,7 +357,9 @@ fn optionRow(w: *Writer, style: Style, option: cli.Option, inherited: bool) Erro
         }
     }
     if (option.required) try w.writeAll("; required");
-    if (inherited) try w.writeAll("; inherited");
+    if (option.prefix_only) {
+        try w.writeAll("; before subcommand only");
+    } else if (inherited) try w.writeAll("; inherited");
     try w.writeByte('\n');
 }
 

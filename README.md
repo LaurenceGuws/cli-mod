@@ -10,7 +10,7 @@ semantic validation, execution, output schemas and exit status policy.
 ## Current scope
 
 The initial parser supports nested commands and aliases, executable command
-groups, inherited options, flags, text and decimal integers, required options,
+groups, inherited and prefix-only group options, flags, text and decimal integers, required options,
 bounded positional arguments, closed text choices, enum-derived choices,
 constant option defaults, optional separate option values, bounded repeated options, configurable root version
 spellings, literal and ordered positional scopes and required children, strict token
@@ -86,6 +86,13 @@ const profile: cli.Option = .{
     .default_value = .{ .text = @tagName(Profile.linear) },
 };
 ```
+
+An inherited option on a non-executable group may set `prefix_only = true`.
+Its value must be admitted before selecting a child, but the resulting binding,
+constant default, requirements and relations remain visible to the descendant.
+Help places the option at its declaring group; completion never suggests its
+spelling after child selection. It composes with strict positional-first or
+literal positional leaves without treating the ancestor prefix as a local option.
 
 An invocation's `option` and `optionAt` return explicit occurrences only.
 `optionCount` counts those occurrences; `effectiveOption` uses a declared

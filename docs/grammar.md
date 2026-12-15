@@ -16,9 +16,15 @@ action if no child matches. An exact child name or alias takes precedence
 before the first positional argument; after that, routing is fixed. The
 literal delimiter can explicitly bypass child selection.
 
-All options on nodes with children must be inherited. Inherited options can
+All options on nodes with children must be inherited. Inherited options normally can
 appear before, between or after command components and remain valid in the
-selected descendant. Options on leaves are local to that leaf unless marked
+selected descendant. A non-executable group may opt an inherited option into
+`prefix_only`: its spelling is admitted in the declaring group before selecting
+a child, never in descendants. Its explicit binding, default, required presence
+and relations retain ordinary inherited semantics. The declaring group's name
+anchors its generated usage. Partial parsing uses the same spelling restriction.
+Prefix-only ancestor bindings do not count as local options in positional-first
+leaves and may coexist with literal positional leaves. Options on leaves are local to that leaf unless marked
 inherited. A canonical option name or short spelling cannot collide with
 another option visible in that scope. Options are single-occurrence by
 default; `max_occurrences` explicitly admits bounded repetitions.
@@ -73,7 +79,7 @@ command is fixed. Root standalone help flags and configured version
 requests retain their meanings, as does the root help path. For a literal
 descendant, use PROGRAM help COMMAND... for contextual help; a local
 --help token is data. A literal scope must have an action and positional
-declarations, with no local or inherited options, forwarding, or
+declarations, with no local or non-prefix inherited options, forwarding, or
 contradictory delimiter/help policy. Cardinalities, conversion, choices,
 caller storage and input budgets remain enforced.
 
@@ -91,7 +97,7 @@ positional token is accepted, including optional positionals. Completion
 withholds premature option candidates and suppresses positional candidates
 after an option. Help usage prints positional arguments before options;
 the v1 command record includes the optional true-valued field
-`positionals_first`. This policy disallows inherited options, literal
+`positionals_first`. This policy disallows non-prefix inherited options, literal
 positional scopes, and literal delimiter mode. Explicit forwarding is
 still supported after required positionals. Domain-specific relationships
 and forwarding requirements remain consumer-owned.
@@ -254,6 +260,13 @@ help hint; capacity failures do not suggest help as a remedy. Products choose
 the stream, status and whether to use these human diagnostics at all. Machine
 output and error schemas remain product-owned.
 
+## Prefix-only group options
+
+The discovery v1 option record includes optional `"prefix_only": true` only
+for declarations using this policy. Consumers construct argv by placing these
+options at the declaring group, before the child name. Existing records and
+default parser behavior are unchanged; descendant bindings remain inherited.
+
 ## Machine-readable discovery
 
 The optional v1 discovery format is a compact UTF-8 JSON object followed
@@ -324,7 +337,7 @@ The executable field does not assert authorization, availability of a
 resident, or success of a product operation.
 
 Each declaration appears once at its owning path. To resolve visible
-options for a selected path, concatenate inherited options of strict
+options for a selected path, place prefix-only options at their declaring scope before the child; concatenate other inherited options of strict
 ancestors in path order, then all options at the selected node. All
 relations at ancestors and the selected node apply. Positional arguments
 belong only to the selected node. Direct children are records extending

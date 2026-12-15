@@ -65,6 +65,8 @@ pub fn build(b: *std.Build) void {
         "invalid CLI omitted option value",
         "invalid CLI omitted option value",
         "invalid CLI omitted option value",
+        "CLI prefix-only option needs an inherited non-executable group option",
+        "CLI prefix-only option needs an inherited non-executable group option",
     };
     for (invalid_cases, 0..) |message, index| {
         const scenario = b.addOptions();

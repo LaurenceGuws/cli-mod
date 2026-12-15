@@ -113,6 +113,10 @@ fn command(comptime G: type, node: *const G.Command, path: *[8][]const u8, depth
         try json.write(option.required);
         try json.objectField("inherited");
         try json.write(option.inherited);
+        if (option.prefix_only) {
+            try json.objectField("prefix_only");
+            try json.write(true);
+        }
         try json.objectField("max_occurrences");
         try json.write(option.max_occurrences);
         try json.objectField("choices");

@@ -154,6 +154,8 @@ const root: G.Command = switch (scenario) {
     41 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
         .{ .name = "grid", .description = "Grid", .kind = .text, .value_syntax = .next_literal, .choices = &.{.{ .value = "a" }}, .value_if_omitted = .{ .text = "b" } },
     } },
+    42 => .{ .name = "app", .description = "App", .action = .run, .options = &.{.{ .name = "seat", .description = "Seat", .inherited = true, .prefix_only = true }} },
+    43 => .{ .name = "app", .description = "App", .options = &.{.{ .name = "seat", .description = "Seat", .prefix_only = true }}, .children = &.{.{ .name = "child", .description = "Child", .action = .run }} },
     else => @compileError("unknown negative test scenario"),
 };
 

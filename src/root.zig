@@ -86,6 +86,9 @@ pub const Option = struct {
     value_name: ?[]const u8 = null,
     required: bool = false,
     inherited: bool = false,
+    /// Inherited group option admitted only in its declaring scope, before child selection.
+    /// The binding, default and relations remain visible to descendants.
+    prefix_only: bool = false,
     /// Maximum number of explicit occurrences (one by default).
     max_occurrences: usize = 1,
     /// Closed set of admissible text values; empty means unrestricted.
@@ -487,7 +490,7 @@ pub fn Grammar(comptime Action: type) type {
                 if (!state.help_path) {
                     for (state.scope.path(), 0..) |node, depth| {
                         for (node.options) |*option| {
-                            if (depth + 1 != state.scope.len and !option.inherited) continue;
+                            if (depth + 1 != state.scope.len and (!option.inherited or option.prefix_only)) continue;
                             if (!optionAvailable(state, option)) continue;
                             collect.add(.{ .spelling = .{ .long = option.name }, .description = option.description });
                             if (!optional_pending) {
@@ -518,7 +521,7 @@ pub fn Grammar(comptime Action: type) type {
             }
             if (!optional_pending and !state.help_path and state.scope.current().action != null) {
                 if (positionalAt(state.scope.current(), state.positional_count)) |argument| {
-                    if (command.positionals_first and hasOption(state.bindings)) return finishCompletion(result, &collect);
+                    if (command.positionals_first and hasNonPrefixOption(state.bindings)) return finishCompletion(result, &collect);
                     // A partial minus is useful for signed coordinates and literal text.
                     if (literal_required or state.literal or command.literal_arguments or prefix.len == 0 or prefix[0] != '-' or
                         (state.scope.current().delimiter != .leading and
@@ -582,9 +585,9 @@ pub fn Grammar(comptime Action: type) type {
             return true;
         }
 
-        fn hasOption(bindings: []const Binding) bool {
+        fn hasNonPrefixOption(bindings: []const Binding) bool {
             for (bindings) |binding| {
-                if (binding.source == .option) return true;
+                if (binding.source == .option and !binding.source.option.prefix_only) return true;
             }
             return false;
         }
@@ -750,7 +753,7 @@ pub fn Grammar(comptime Action: type) type {
                     }
                 }
                 if (command.action == null) return .{ .failure = fail(scope, .unknown_command, at, null) };
-                if (command.positionals_first and hasOption(scratch[0..used])) {
+                if (command.positionals_first and hasNonPrefixOption(scratch[0..used])) {
                     return .{ .failure = fail(scope, .positional_order, at, null) };
                 }
                 const spec = positional orelse return .{ .failure = fail(scope, .unexpected_argument, at, null) };
@@ -849,7 +852,7 @@ pub fn Grammar(comptime Action: type) type {
                 }
                 for (parents) |parent| {
                     for (parent.options) |option| {
-                        if (option.inherited) @compileError("literal CLI arguments cannot inherit options");
+                        if (option.inherited and !option.prefix_only) @compileError("literal CLI arguments cannot inherit options");
                     }
                 }
             }
@@ -861,7 +864,7 @@ pub fn Grammar(comptime Action: type) type {
                 }
                 for (parents) |parent| {
                     for (parent.options) |option| {
-                        if (option.inherited) @compileError("positional-first CLI cannot inherit options");
+                        if (option.inherited and !option.prefix_only) @compileError("positional-first CLI cannot inherit options");
                     }
                 }
             }
@@ -941,6 +944,9 @@ pub fn Grammar(comptime Action: type) type {
                     if (!std.ascii.isAlphabetic(short) or short == 'h' or short == 'V') {
                         @compileError("invalid or reserved CLI short option");
                     }
+                }
+                if (spec.prefix_only and (!spec.inherited or node.children.len == 0 or node.action != null)) {
+                    @compileError("CLI prefix-only option needs an inherited non-executable group option");
                 }
                 if (node.children.len != 0 and !spec.inherited) {
                     @compileError("options on a CLI group must be inherited");
@@ -1055,7 +1061,7 @@ pub fn Grammar(comptime Action: type) type {
         fn findOption(scope: *const Scope, spelling: []const u8) ?*const Option {
             for (scope.path(), 0..) |node, depth| {
                 for (node.options) |*spec| {
-                    if (depth + 1 != scope.len and !spec.inherited) continue;
+                    if (depth + 1 != scope.len and (!spec.inherited or spec.prefix_only)) continue;
                     if (std.mem.startsWith(u8, spelling, "--") and eq(spelling[2..], spec.name)) {
                         return spec;
                     }
