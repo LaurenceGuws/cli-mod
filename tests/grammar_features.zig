@@ -353,12 +353,13 @@ test "literal completion respects child and root request precedence" {
     try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"require_child\":true") != null);
 }
 
-const Ordered = cli.Grammar(enum { edit, gc });
+const Ordered = cli.Grammar(enum { edit, gc, lookup });
 const ordered_root: Ordered.Command = .{
     .name = "ordered",
     .description = "Ordered input",
     .children = &.{
         .{ .name = "edit", .description = "Edit", .action = .edit, .positionals_first = true, .delimiter = .forbidden, .arguments = &.{.{ .name = "NAME", .description = "Name" }}, .options = &.{.{ .name = "value", .description = "Value", .kind = .text, .value_syntax = .next_literal, .required = true }} },
+        .{ .name = "lookup", .description = "Lookup exact text", .action = .lookup, .positionals_first = true, .literal_required_positionals = true, .help_standalone = true, .delimiter = .forbidden, .arguments = &.{.{ .name = "TEXT", .description = "Literal text" }}, .options = &.{.{ .name = "all", .description = "All" }} },
         .{ .name = "gc", .description = "Collect", .action = .gc, .positionals_first = true, .delimiter = .forbidden, .arguments = &.{.{ .name = "NAME", .description = "Name", .min = 0 }}, .options = &.{.{ .name = "all", .description = "All" }} },
     },
 };
@@ -382,4 +383,31 @@ test "ordered positionals enforce the same prefix admission and help" {
     writer = .fixed(&bytes);
     try Ordered.writeSchema(&ordered_root, .{}, &writer);
     try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"positionals_first\":true") != null);
+}
+
+test "literal required positionals preserve option-shaped data before normal options" {
+    var scratch: [8]cli.Binding = undefined;
+    var candidates: [16]cli.Candidate = undefined;
+    for ([_][]const u8{ "--help", "-h", "--all", "--", "--all=x", "", "a b", "-1" }) |text| {
+        const call = Ordered.parse(&ordered_root, &.{ "lookup", text, "--all" }, &scratch, .{}).invoke;
+        try std.testing.expectEqualStrings(text, call.argument(0).?.text);
+        try std.testing.expect(call.option("all") != null);
+        const partial = Ordered.complete(&ordered_root, &.{"lookup"}, text, &scratch, &candidates, .{}).suggestions;
+        try std.testing.expectEqual(@as(usize, 0), partial.candidates.len);
+        try std.testing.expect(partial.value.?.accepts(partial.scope, text));
+    }
+    try std.testing.expect(Ordered.parse(&ordered_root, &.{ "lookup", "text", "--help" }, &scratch, .{}) == .failure);
+    try std.testing.expect(Ordered.parse(&ordered_root, &.{"lookup"}, &scratch, .{}) == .failure);
+    const next = Ordered.complete(&ordered_root, &.{ "lookup", "--help" }, "--a", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 1), next.candidates.len);
+    try std.testing.expect(next.value == null);
+    const help = Ordered.parse(&ordered_root, &.{ "help", "lookup" }, &scratch, .{}).help;
+    var bytes: [4096]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    try Ordered.writeHelp(help, &writer, .plain);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "Use ordered help lookup for help.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "Required positional arguments are literal") != null);
+    writer = .fixed(&bytes);
+    try Ordered.writeSchema(&ordered_root, .{}, &writer);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"literal_required_positionals\":true") != null);
 }

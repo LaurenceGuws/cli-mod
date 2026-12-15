@@ -142,6 +142,8 @@ const root: G.Command = switch (scenario) {
     } },
     35 => .{ .name = "app", .description = "App", .action = .run, .require_child = true },
     36 => .{ .name = "app", .description = "App", .action = .run, .positionals_first = true },
+    37 => .{ .name = "app", .description = "App", .children = &.{.{ .name = "leaf", .description = "Leaf", .action = .run, .literal_required_positionals = true, .arguments = &.{.{ .name = "TEXT", .description = "Text" }} }} },
+    38 => .{ .name = "app", .description = "App", .children = &.{.{ .name = "leaf", .description = "Leaf", .action = .run, .positionals_first = true, .literal_required_positionals = true, .help_standalone = true, .delimiter = .forbidden, .arguments = &.{.{ .name = "TEXT", .description = "Text", .min = 0 }} }} },
     else => @compileError("unknown negative test scenario"),
 };
 

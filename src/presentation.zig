@@ -76,7 +76,7 @@ pub fn writeHelp(
             if (!inherited or option.inherited) try optionRow(w, style, option, inherited);
         }
     }
-    if (!command.literal_arguments or scope.len == 1) {
+    if ((!command.literal_arguments and !command.literal_required_positionals) or scope.len == 1) {
         try simpleRow(w, style, "-h, --help", "Show this help");
     } else {
         try w.writeAll("  Use ");
@@ -124,6 +124,9 @@ pub fn writeHelp(
         try w.print("{s} help", .{root_scope.name});
         for (scope.path()[1..]) |node| try w.print(" {s}", .{node.name});
         try w.writeAll(" COMMAND for command-specific help.\n");
+    }
+    if (command.literal_required_positionals) {
+        try w.writeAll("\nRequired positional arguments are literal; options follow them.\n");
     }
     if (command.forward) {
         try w.writeAll("\nArguments after -- are forwarded unchanged.\n");
@@ -188,7 +191,7 @@ pub fn writeDiagnostic(
         .too_many_tokens, .too_many_bytes, .storage_exhausted, .candidate_storage_exhausted => {},
         else => {
             try w.writeAll("  See: ");
-            if (failure.scope.current().literal_arguments and failure.scope.len > 1) {
+            if ((failure.scope.current().literal_arguments or failure.scope.current().literal_required_positionals) and failure.scope.len > 1) {
                 try w.print("{s} help", .{failure.scope.path()[0].name});
                 for (failure.scope.path()[1..]) |node| try w.print(" {s}", .{node.name});
                 try w.writeByte('\n');

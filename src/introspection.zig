@@ -80,6 +80,10 @@ fn command(comptime G: type, node: *const G.Command, path: *[8][]const u8, depth
         try json.objectField("positionals_first");
         try json.write(true);
     }
+    if (node.literal_required_positionals) {
+        try json.objectField("literal_required_positionals");
+        try json.write(true);
+    }
     if (node.require_child) {
         try json.objectField("require_child");
         try json.write(true);

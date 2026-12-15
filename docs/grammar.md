@@ -88,6 +88,16 @@ positional scopes, and literal delimiter mode. Explicit forwarding is
 still supported after required positionals. Domain-specific relationships
 and forwarding requirements remain consumer-owned.
 
+A positional-first descendant may additionally declare
+`literal_required_positionals=true` and `help_standalone=true`.
+It must have at least one required positional. Until the required
+positionals are admitted, dash-prefixed tokens, help spellings and
+the delimiter are positional data. Options resume afterward; optional
+positionals retain normal admission. Local help uses the root help path.
+Completion treats unfinished required positionals as literal values before
+offering options, and discovery emits the optional true-valued field
+`literal_required_positionals`. Root policies and existing defaults are unchanged.
+
 ## Closed choices, defaults and option relations
 
 A text option or positional may specify a nonempty `choices` slice. Each

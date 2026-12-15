@@ -60,6 +60,8 @@ pub fn build(b: *std.Build) void {
         "literal CLI arguments cannot inherit options",
         "CLI required child policy needs a non-executable group",
         "invalid CLI positional-first policy",
+        "invalid CLI literal required positional policy",
+        "invalid CLI literal required positional policy",
     };
     for (invalid_cases, 0..) |message, index| {
         const scenario = b.addOptions();

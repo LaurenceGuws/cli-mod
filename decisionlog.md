@@ -259,3 +259,13 @@ options and forbidding positionals after options. Parser, completion,
 generated usage and discovery share that declaration. Keep explicit
 forwarding compatible and preserve existing defaults. Do not encode
 Workstream's domain-specific mutation preconditions in the library.
+
+## D0018 | 2026-12-15 | Literal required positional prefix
+
+Chronicle searches consume the first operand literally, including help and
+option spellings, then admit ordinary options. Add an opt-in policy layered
+on positional-first descendant leaves with standalone help; only required
+positional tokens bypass option interpretation. Contextual help uses the
+root help path. Parser, completion, help and discovery share that policy.
+No product actions, query semantics or input source discovery enter the
+library; all previous grammar defaults remain unchanged.

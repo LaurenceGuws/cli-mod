@@ -180,6 +180,9 @@ pub fn Grammar(comptime Action: type) type {
             /// Leaf command requires positional arguments before options.
             /// After any option is admitted, no further positionals are accepted.
             positionals_first: bool = false,
+            /// On a positional-first leaf, consume required positionals literally
+            /// before option parsing. Local help is reached through the root help path.
+            literal_required_positionals: bool = false,
 
             /// Effective root version spellings (call on the root declaration).
             pub fn versionOptions(self: Command) []const []const u8 {
@@ -441,7 +444,8 @@ pub fn Grammar(comptime Action: type) type {
                 return finishCompletion(result, &collect);
             }
             const command = state.scope.current();
-            if (!state.literal and !state.help_path and !command.literal_arguments and
+            const literal_required = command.literal_required_positionals and !requiredPositionalsPresent(command, state.positional_count);
+            if (!literal_required and !state.literal and !state.help_path and !command.literal_arguments and
                 std.mem.startsWith(u8, prefix, "-"))
             {
                 if (std.mem.indexOfScalar(u8, prefix, '=')) |offset| {
@@ -482,7 +486,7 @@ pub fn Grammar(comptime Action: type) type {
                             }
                         }
                     }
-                    if ((!command.literal_arguments or argv.len == 0) and
+                    if (!literal_required and (!command.literal_arguments or argv.len == 0) and
                         (!command.help_standalone or state.bindings.len == 0))
                     {
                         collect.add(.{ .spelling = .{ .long = "help" }, .description = "Show this help" });
@@ -505,14 +509,14 @@ pub fn Grammar(comptime Action: type) type {
                 if (positionalAt(state.scope.current(), state.positional_count)) |argument| {
                     if (command.positionals_first and hasOption(state.bindings)) return finishCompletion(result, &collect);
                     // A partial minus is useful for signed coordinates and literal text.
-                    if (state.literal or command.literal_arguments or prefix.len == 0 or prefix[0] != '-' or
+                    if (literal_required or state.literal or command.literal_arguments or prefix.len == 0 or prefix[0] != '-' or
                         (state.scope.current().delimiter != .leading and
                             (prefix.len == 1 or (argument.kind == .signed and isDecimal(prefix, true)))))
                     {
                         result.value = .{
                             .source = .{ .argument = argument },
                             .prefix = prefix,
-                            .literal = state.literal or command.literal_arguments,
+                            .literal = literal_required or state.literal or command.literal_arguments,
                             .avoid_children = !state.literal and state.positional_count == 0,
                             .avoid_help = !state.literal and argv.len == 0,
                             .max_bytes = state.remaining_bytes,
@@ -640,7 +644,8 @@ pub fn Grammar(comptime Action: type) type {
             while (at < argv.len) : (at += 1) {
                 const word = argv[at];
                 const command = scope.current();
-                if (!literal and !command.literal_arguments and eq(word, "--")) {
+                const literal_required = command.literal_required_positionals and !requiredPositionalsPresent(command, positional_count);
+                if (!literal_required and !literal and !command.literal_arguments and eq(word, "--")) {
                     if (command.action == null or !delimiterAllowed(command, used) or
                         (command.positionals_first and !requiredPositionalsPresent(command, positional_count)))
                     {
@@ -653,7 +658,7 @@ pub fn Grammar(comptime Action: type) type {
                     literal = true;
                     continue;
                 }
-                if (!literal and !command.literal_arguments and isHelp(word)) {
+                if (!literal_required and !literal and !command.literal_arguments and isHelp(word)) {
                     if (command.help_standalone and used != 0) {
                         return .{ .failure = fail(scope, .unexpected_argument, at, null) };
                     }
@@ -667,7 +672,7 @@ pub fn Grammar(comptime Action: type) type {
                     command.delimiter != .leading and spec.kind == .signed and isDecimal(word, true)
                 else
                     false;
-                if (!literal and !command.literal_arguments and word.len != 0 and word[0] == '-' and !negative and (word.len > 1 or command.delimiter == .leading)) {
+                if (!literal_required and !literal and !command.literal_arguments and word.len != 0 and word[0] == '-' and !negative and (word.len > 1 or command.delimiter == .leading)) {
                     if (command.positionals_first and !requiredPositionalsPresent(command, positional_count)) {
                         return .{ .failure = fail(scope, .positional_order, at, null) };
                     }
@@ -840,6 +845,12 @@ pub fn Grammar(comptime Action: type) type {
                         if (option.inherited) @compileError("positional-first CLI cannot inherit options");
                     }
                 }
+            }
+            if (node.literal_required_positionals and
+                (!node.positionals_first or !node.help_standalone or parents.len == 0 or
+                    node.arguments.len == 0 or node.arguments[0].min == 0))
+            {
+                @compileError("invalid CLI literal required positional policy");
             }
             if (node.require_child and (node.action != null or node.children.len == 0)) {
                 @compileError("CLI required child policy needs a non-executable group");
