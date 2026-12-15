@@ -74,6 +74,12 @@ pub fn build(b: *std.Build) void {
         "invalid CLI option declaration",
         "invalid CLI positional declaration",
         "invalid CLI example",
+        "CLI exclusion requires a visible inherited option",
+        "CLI exclusion requires a visible inherited option",
+        "duplicate CLI inherited option exclusion",
+        "CLI exclusion requires a visible inherited option",
+        "CLI exclusion requires a visible inherited option",
+        "invalid CLI option relation",
     };
     for (invalid_cases, 0..) |message, index| {
         const scenario = b.addOptions();

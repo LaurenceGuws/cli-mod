@@ -317,3 +317,16 @@ authored presentation strings so validated static suggestions serialize.
 Preserve existing prefix-only and inherited-only grammars, v1 schema, exact
 forwarded argv and consumer pins. Capture the HC reported duplicate-help shape
 as an exact regression; do not introduce generic deduplication absent evidence.
+
+## D0022 | 2026-12-15 | Selective inherited option visibility
+
+Comrade has one inherited prefix for client routing, but a server child must
+never accept an explicit client destination. Add a compile-validated child
+exclusion of visible inherited canonical option names, applying throughout
+the subtree. Reject child selection if any admitted option would be removed;
+do not silently drop bindings or reinterpret child names. Use identical
+visibility in parsing, required/default resolution, relation ownership,
+completion, help and discovery. A replacement declaration may reuse an
+excluded spelling without acquiring the original declaration's bindings or
+relations. Add an optional v1 discovery field; absent means no exclusions.
+Keep all previously pinned consumers unchanged until their scheduled upgrade.

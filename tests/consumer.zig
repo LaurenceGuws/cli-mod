@@ -376,7 +376,7 @@ const root_help =
     \\  apps                      Open an application
     \\  window, win               Window commands
     \\  capture                   Capture a region
-    \\  launch                    Forward exact application arguments
+    \\  launch                    Forward exact application arguments; excludes inherited --socket
     \\
     \\Arguments:
     \\  APP                       Application name; 0 to 4 values
@@ -416,10 +416,9 @@ const launch_help =
     \\Forward exact application arguments
     \\
     \\Usage:
-    \\  desk launch [OPTIONS] [-- ARGV...]
+    \\  desk launch [-- ARGV...]
     \\
     \\Options:
-    \\  -s, --socket PATH         Endpoint; inherited
     \\  -h, --help                Show this help
     \\
     \\Arguments after -- are forwarded unchanged.

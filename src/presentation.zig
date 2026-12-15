@@ -40,7 +40,15 @@ pub fn writeHelp(
                 width += 2 + alias.len;
             }
             try endLabel(w, style, width);
-            try w.print("{s}\n", .{child.description});
+            try w.writeAll(child.description);
+            if (child.exclude_inherited.len != 0) {
+                try w.writeAll("; excludes inherited ");
+                for (child.exclude_inherited, 0..) |name, i| {
+                    if (i != 0) try w.writeAll(", ");
+                    try w.print("--{s}", .{name});
+                }
+            }
+            try w.writeByte('\n');
         }
     }
 
@@ -73,7 +81,7 @@ pub fn writeHelp(
     for (scope.path(), 0..) |node, depth| {
         for (node.options) |option| {
             const inherited = depth + 1 != scope.len;
-            if (!inherited or option.inherited) try optionRow(w, style, option, inherited, node.children.len != 0 and !option.inherited);
+            if (scope.optionVisible(depth, option)) try optionRow(w, style, option, inherited, node.children.len != 0 and !option.inherited);
         }
     }
     if ((!command.literal_arguments and !command.literal_required_positionals) or scope.len == 1) {
@@ -226,9 +234,9 @@ fn usage(comptime G: type, scope: G.Scope, w: *Writer, style: Style, group: bool
     try w.writeAll("  ");
     // Preserve the canonical path presentation unless prefix placement must be shown.
     var has_prefix = false;
-    for (scope.path()) |node| {
+    for (scope.path(), 0..) |node, depth| {
         for (node.options) |option| {
-            if (option.prefix_only) has_prefix = true;
+            if (option.prefix_only and scope.optionVisible(depth, option)) has_prefix = true;
         }
     }
     if (!has_prefix) {
@@ -239,7 +247,7 @@ fn usage(comptime G: type, scope: G.Scope, w: *Writer, style: Style, group: bool
         try w.writeAll(node.name);
         if (style == .ansi) try w.writeAll("\x1b[0m");
         for (node.options) |option| {
-            if (!option.prefix_only) continue;
+            if (!option.prefix_only or !scope.optionVisible(i, option)) continue;
             if (!option.required) try w.writeAll(" [") else try w.writeByte(' ');
             try w.print("--{s}", .{option.name});
             if (option.kind != .flag) try w.print(" {s}", .{valueName(option)});
@@ -250,7 +258,7 @@ fn usage(comptime G: type, scope: G.Scope, w: *Writer, style: Style, group: bool
     var optional = false;
     for (scope.path(), 0..) |node, depth| {
         for (node.options) |option| {
-            if (option.prefix_only or (!option.inherited and (group or depth + 1 != scope.len))) continue;
+            if (option.prefix_only or !scope.optionVisible(depth, option) or (group and !option.inherited)) continue;
             if (!option.required) {
                 optional = true;
                 continue;

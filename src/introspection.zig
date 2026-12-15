@@ -88,6 +88,10 @@ fn command(comptime G: type, node: *const G.Command, path: *[8][]const u8, depth
         try json.objectField("require_child");
         try json.write(true);
     }
+    if (node.exclude_inherited.len != 0) {
+        try json.objectField("exclude_inherited");
+        try json.write(node.exclude_inherited);
+    }
     try json.objectField("examples");
     try json.write(node.examples);
     try json.objectField("options");

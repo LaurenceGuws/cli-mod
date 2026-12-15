@@ -747,3 +747,137 @@ test "HC repeatable option shape generates exactly one help candidate" {
     for (s.candidates) |candidate| try records.writeStatic(candidate);
     try std.testing.expectEqualStrings("--path\tPath\n--json\tJSON\n--help\tShow this help\n", writer.buffered());
 }
+
+const Client = cli.Grammar(enum { server, sessions, prompt });
+const client_root: Client.Command = .{
+    .name = "comrade",
+    .description = "Client and explicit server",
+    .options = &.{.{ .name = "port", .description = "Client destination", .kind = .unsigned, .value_syntax = .next_literal, .inherited = true, .prefix_only = true, .default_value = .{ .unsigned = 18838 } }},
+    .children = &.{
+        .{ .name = "server", .aliases = &.{"serve"}, .description = "Foreground listener", .action = .server, .exclude_inherited = &.{"port"}, .arguments = &.{.{ .name = "PORT", .description = "Listener port", .kind = .unsigned, .min = 0 }} },
+        .{ .name = "sessions", .description = "List sessions", .action = .sessions },
+        .{
+            .name = "prompt",
+            .description = "Literal prompt",
+            .action = .prompt,
+            .positionals_first = true,
+            .delimiter = .forbidden,
+            .literal_required_positionals = true,
+            .help_standalone = true,
+            .arguments = &.{
+                .{ .name = "ID", .description = "Session ID", .kind = .unsigned },
+                .{ .name = "TEXT", .description = "Exact text" },
+            },
+            .options = &.{.{ .name = "instructions", .description = "Instructions", .kind = .text, .value_syntax = .next_literal }},
+        },
+    },
+};
+
+test "client-only prefix selects clients but never starts a server" {
+    var scratch: [32]cli.Binding = undefined;
+    var candidates: [32]cli.Candidate = undefined;
+    const client = Client.parse(&client_root, &.{ "--port", "8000", "sessions" }, &scratch, .{}).invoke;
+    try std.testing.expect(client.action == .sessions);
+    try std.testing.expectEqual(@as(u64, 8000), client.option("port").?.unsigned);
+    try std.testing.expectEqual(@as(u64, 18838), Client.parse(&client_root, &.{"sessions"}, &scratch, .{}).invoke.effectiveOption("port").?.unsigned);
+    const server = Client.parse(&client_root, &.{ "server", "8000" }, &scratch, .{}).invoke;
+    try std.testing.expect(server.action == .server);
+    try std.testing.expectEqual(@as(u64, 8000), server.argument(0).?.unsigned);
+    try std.testing.expect(server.option("port") == null and server.effectiveOption("port") == null);
+    try std.testing.expect(Client.parse(&client_root, &.{"server"}, &scratch, .{}) == .invoke);
+    try std.testing.expectEqual(cli.Code.unknown_option, Client.parse(&client_root, &.{ "server", "--port", "8000" }, &scratch, .{}).failure.code);
+    for ([_][]const u8{ "server", "serve" }) |child| {
+        const rejected = Client.parse(&client_root, &.{ "--port", "8000", child }, &scratch, .{}).failure;
+        try std.testing.expectEqual(cli.Code.unexpected_argument, rejected.code);
+        try std.testing.expectEqual(@as(?usize, 2), rejected.index);
+        try std.testing.expectEqualStrings("comrade", rejected.scope.current().name);
+        try std.testing.expect(Client.complete(&client_root, &.{ "--port", "8000", child }, "", &scratch, &candidates, .{}) == .failure);
+    }
+    const prompt = Client.parse(&client_root, &.{ "--port", "8000", "prompt", "1", "--help", "--instructions", "--literal" }, &scratch, .{}).invoke;
+    try std.testing.expectEqualStrings("--help", prompt.argument(1).?.text);
+    try std.testing.expectEqualStrings("--literal", prompt.option("instructions").?.text);
+    const after_port = Client.complete(&client_root, &.{ "--port", "8000" }, "s", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 1), after_port.candidates.len);
+    try std.testing.expectEqualStrings("sessions", after_port.candidates[0].spelling.word);
+    try std.testing.expectEqual(@as(usize, 0), Client.complete(&client_root, &.{"server"}, "--po", &scratch, &candidates, .{}).suggestions.candidates.len);
+    const unbound = Client.complete(&client_root, &.{}, "serv", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqual(@as(usize, 2), unbound.candidates.len);
+    var bytes: [4096]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    try Client.writeHelp(Client.parse(&client_root, &.{ "help", "server" }, &scratch, .{}).help, &writer, .plain);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "--port") == null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "comrade server [PORT]") != null);
+    writer = .fixed(&bytes);
+    try Client.writeHelp(Client.parse(&client_root, &.{"--help"}, &scratch, .{}).help, &writer, .plain);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "Foreground listener; excludes inherited --port") != null);
+    writer = .fixed(&bytes);
+    try Client.writeSchema(&client_root, .{}, &writer);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"exclude_inherited\":[\"port\"]") != null);
+}
+
+const Branch = cli.Grammar(enum { sessions, leaf, literal, ordered });
+const branch_root: Branch.Command = .{
+    .name = "branch",
+    .description = "Subtree visibility",
+    .options = &.{
+        .{ .name = "port", .short = 'p', .description = "Ancestor port", .kind = .text, .inherited = true, .default_value = .{ .text = "ancestor" } },
+        .{ .name = "guard", .description = "Required for sessions", .inherited = true, .required = true },
+        .{ .name = "trace", .description = "Trace", .inherited = true },
+    },
+    .relations = &.{.{ .kind = .requires, .option = "trace", .other = "port" }},
+    .children = &.{
+        .{ .name = "sessions", .description = "Sessions", .action = .sessions },
+        .{
+            .name = "isolated",
+            .description = "Isolated subtree",
+            .exclude_inherited = &.{ "port", "guard" },
+            .options = &.{.{ .name = "port", .short = 'p', .description = "Replacement port", .kind = .text, .inherited = true, .default_value = .{ .text = "replacement" } }},
+            .relations = &.{.{ .kind = .requires, .option = "port", .other = "trace" }},
+            .children = &.{
+                .{ .name = "leaf", .description = "Leaf", .action = .leaf },
+                .{ .name = "literal", .description = "Literal", .action = .literal, .exclude_inherited = &.{ "port", "trace" }, .literal_arguments = true, .arguments = &.{.{ .name = "TEXT", .description = "Literal" }} },
+                .{ .name = "ordered", .description = "Ordered", .action = .ordered, .exclude_inherited = &.{ "port", "trace" }, .positionals_first = true, .delimiter = .forbidden, .arguments = &.{.{ .name = "TEXT", .description = "Text" }} },
+            },
+        },
+    },
+};
+
+test "subtree exclusions remove required values defaults relations aliases and original identities" {
+    var scratch: [32]cli.Binding = undefined;
+    var candidates: [32]cli.Candidate = undefined;
+    try std.testing.expectEqual(cli.Code.missing_option, Branch.parse(&branch_root, &.{"sessions"}, &scratch, .{}).failure.code);
+    try std.testing.expectEqual(cli.Code.required_by_option, Branch.parse(&branch_root, &.{ "--guard", "--trace", "sessions" }, &scratch, .{}).failure.code);
+    try std.testing.expect(Branch.parse(&branch_root, &.{ "--guard", "--trace", "--port", "client", "sessions" }, &scratch, .{}) == .invoke);
+    for ([_][]const []const u8{
+        &.{ "--port", "ancestor", "isolated", "leaf" },
+        &.{ "-p", "ancestor", "isolated", "leaf" },
+        &.{ "--guard", "isolated", "leaf" },
+        &.{ "--trace", "isolated", "literal", "text" },
+        &.{ "isolated", "--port", "replacement", "literal", "text" },
+    }) |argv| try std.testing.expectEqual(cli.Code.unexpected_argument, Branch.parse(&branch_root, argv, &scratch, .{}).failure.code);
+    const child = Branch.parse(&branch_root, &.{ "isolated", "leaf", "--trace" }, &scratch, .{}).invoke;
+    try std.testing.expectEqualStrings("replacement", child.effectiveOption("port").?.text);
+    try std.testing.expect(child.option("port") == null and child.effectiveOption("guard") == null);
+    try std.testing.expectEqual(cli.Code.required_by_option, Branch.parse(&branch_root, &.{ "isolated", "leaf", "-p", "replace" }, &scratch, .{}).failure.code);
+    const replacement = Branch.parse(&branch_root, &.{ "isolated", "-p", "replace", "--trace", "leaf" }, &scratch, .{}).invoke;
+    try std.testing.expectEqualStrings("replace", replacement.option("port").?.text);
+    try std.testing.expectEqual(cli.Code.unknown_option, Branch.parse(&branch_root, &.{ "isolated", "leaf", "--guard" }, &scratch, .{}).failure.code);
+    const literal = Branch.parse(&branch_root, &.{ "isolated", "literal", "--port" }, &scratch, .{}).invoke;
+    try std.testing.expectEqualStrings("--port", literal.argument(0).?.text);
+    try std.testing.expect(literal.effectiveOption("port") == null and literal.effectiveOption("trace") == null);
+    try std.testing.expect(Branch.parse(&branch_root, &.{ "isolated", "ordered", "value" }, &scratch, .{}) == .invoke);
+    try std.testing.expectEqual(@as(usize, 0), Branch.complete(&branch_root, &.{"--guard"}, "iso", &scratch, &candidates, .{}).suggestions.candidates.len);
+    try std.testing.expectEqual(@as(usize, 0), Branch.complete(&branch_root, &.{ "isolated", "--port", "replace" }, "lit", &scratch, &candidates, .{}).suggestions.candidates.len);
+    try std.testing.expectEqual(@as(usize, 1), Branch.complete(&branch_root, &.{ "isolated", "leaf" }, "--po", &scratch, &candidates, .{}).suggestions.candidates.len);
+    var bytes: [4096]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    try Branch.writeHelp(Branch.parse(&branch_root, &.{ "help", "isolated", "leaf" }, &scratch, .{}).help, &writer, .plain);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "Ancestor port") == null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "--guard") == null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "--trace requires --port") == null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "--port requires --trace") != null);
+    writer = .fixed(&bytes);
+    try Branch.writeHelp(Branch.parse(&branch_root, &.{ "help", "isolated", "literal" }, &scratch, .{}).help, &writer, .plain);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "--port") == null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "--trace") == null);
+}

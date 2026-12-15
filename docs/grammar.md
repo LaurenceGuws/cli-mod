@@ -38,6 +38,18 @@ inherited. A canonical option name or short spelling cannot collide with
 another option visible in that scope. Options are single-occurrence by
 default; `max_occurrences` explicitly admits bounded repetitions.
 
+A child can set `exclude_inherited` to canonical names (without hyphens)
+of inherited options visible in its immediate parent scope. Unknown, local,
+already-excluded or repeated names are compile errors. The exclusion removes
+the original declaration for the entire subtree, including its alternate
+spelling, default, required presence and relations involving that declaration.
+An explicit binding of an excluded option prevents selecting that child (by
+name or alias): the scanner returns unexpected_argument at the child token
+in the parent scope. No binding is silently discarded. Completion does not
+offer such a child. A newly declared option can reuse the excluded spelling;
+it is a separate declaration and cannot acquire bindings or relations of the
+excluded ancestor. Prefix-only spelling admission still applies independently.
+
 ## Token syntax
 
 - Names and aliases are nonempty ASCII alphanumeric tokens, with hyphens and
@@ -249,8 +261,8 @@ Help is generated from a parser-resolved scope. It uses canonical names,
 lists aliases and visible inherited options, includes required options in
 usage and distinguishes direct executable groups from subcommand selection.
 An executable group's direct-only options are labelled as such and omitted
-from the subcommand usage line. Descendant help omits ancestor-local options
-and relations.
+from the subcommand usage line. Descendant help omits ancestor-local and excluded options
+and their relations. Child summaries identify explicit inherited exclusions.
 Positionals show their declared type and cardinality; an optional forwarding
 tail and literal delimiter behavior are described where applicable. A valued
 option's display label defaults to TEXT, INT or UINT; changing that label
@@ -343,9 +355,10 @@ delimiter is data.
 | arguments | Array of ordered positional declarations at this node |
 | relations | Array of pairwise option relations declared at this node |
 
-Two optional command fields extend the default grammar: delimiter_policy
+Optional command fields extend the default grammar: delimiter_policy
 ("leading" or "forbidden", absent means "anywhere") and help_standalone
-(true, absent means false). The version_options array carries the actual
+(true, absent means false), and exclude_inherited (array of canonical names;
+absent means empty). The version_options array carries the actual
 root spellings. An explicit direct version command supplies their help
 topic. These are additive v1 fields with the previous default behavior
 when absent; consumers must honor them when present.
@@ -360,8 +373,12 @@ The executable field does not assert authorization, availability of a
 resident, or success of a product operation.
 
 Each declaration appears once at its owning path. To resolve visible
-options for a selected path, place prefix-only options at their declaring scope before the child; concatenate other inherited options of strict
-ancestors in path order, then all options at the selected node. Relations at ancestors apply only if both original operands remain visible;
+options for a selected path, walk commands from the root to the selected node.
+At each child boundary remove non-inherited declarations and names in that
+child’s exclude_inherited, then add its own declarations. Retain the original
+owning path of each surviving declaration. Place prefix-only options at their
+owning scope before the child; other surviving inherited options may appear
+later. Relations at ancestors apply only if both original operands remain visible;
 relations at the selected node apply. Positional arguments
 belong only to the selected node. Direct children are records extending
 the path by exactly one segment. Arrays preserve declaration order;
@@ -433,7 +450,8 @@ Static candidates are ordered by declaration: child names and aliases,
 visible options with remaining occurrence capacity and no immediate conflict,
 then applicable help/version and literal-delimiter tokens. Children whose
 relations immediately conflict with admitted inherited options are omitted,
-as are all children after an explicit local option on an executable group.
+as are children that would exclude an admitted option, and all children after
+an explicit local option on an executable group.
 They match the unfinished token by exact, case-sensitive prefix and fit within
 the remaining byte budget. The caller supplies a candidate slice; insufficient
 capacity returns candidate_storage_exhausted, with no published partial result.

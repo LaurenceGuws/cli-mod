@@ -163,6 +163,12 @@ const root: G.Command = switch (scenario) {
     48 => .{ .name = "app", .description = "App", .action = .run, .options = &.{.{ .name = "path", .description = "First\u{2028}second" }} },
     49 => .{ .name = "app", .description = "App", .action = .run, .arguments = &.{.{ .name = "VALUE", .description = "First\u{2029}second", .choices = &.{.{ .value = "literal" }} }} },
     50 => .{ .name = "app", .description = "App", .action = .run, .examples = &.{"First\u{9b}second"} },
+    51 => .{ .name = "app", .description = "App", .action = .run, .exclude_inherited = &.{"missing"} },
+    52 => .{ .name = "app", .description = "App", .options = &pair_options, .children = &.{.{ .name = "leaf", .description = "Leaf", .action = .run, .exclude_inherited = &.{"missing"} }} },
+    53 => .{ .name = "app", .description = "App", .options = &pair_options, .children = &.{.{ .name = "leaf", .description = "Leaf", .action = .run, .exclude_inherited = &.{ "one", "one" } }} },
+    54 => .{ .name = "app", .description = "App", .action = .run, .options = &.{.{ .name = "local", .description = "Local" }}, .children = &.{.{ .name = "leaf", .description = "Leaf", .action = .run, .exclude_inherited = &.{"local"} }} },
+    55 => .{ .name = "app", .description = "App", .options = &pair_options, .children = &.{.{ .name = "group", .description = "Group", .exclude_inherited = &.{"one"}, .children = &.{.{ .name = "leaf", .description = "Leaf", .action = .run, .exclude_inherited = &.{"one"} }} }} },
+    56 => .{ .name = "app", .description = "App", .options = &pair_options, .children = &.{.{ .name = "leaf", .description = "Leaf", .action = .run, .exclude_inherited = &.{"one"}, .relations = &.{conflict_pair} }} },
     else => @compileError("unknown negative test scenario"),
 };
 

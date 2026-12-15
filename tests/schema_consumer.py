@@ -49,7 +49,20 @@ def fail(argv, code):
 counts = {"help": 0, "invocations": 0, "aliases": 0, "choices": 0, "rejections": 0}
 for path, node in nodes.items():
     ancestors = ancestry(path)
-    options = [opt for parent in ancestors[:-1] for opt in parent["options"] if opt["inherited"]] + node["options"]
+    # Remove branch exclusions before appending any independently declared
+    # options; retain declaring depth so a previously admitted excluded option
+    # can be tested without a hard-coded command list.
+    visible = []
+    excluded = []
+    for depth, ancestor in enumerate(ancestors):
+        visible = [(owner, opt) for owner, opt in visible if opt["inherited"]]
+        for name in ancestor.get("exclude_inherited", []):
+            matches = [(owner, opt) for owner, opt in visible if opt["name"] == name]
+            assert len(matches) == 1
+            excluded.extend(matches)
+            visible = [(owner, opt) for owner, opt in visible if opt["name"] != name]
+        visible.extend((depth, opt) for opt in ancestor["options"])
+    options = [opt for _, opt in visible]
     base = list(path[1:])
     # Help must work even when the command's required inputs are absent.
     for spelling in (base + [syntax["help_options"][-1]], [syntax["help_command"], *base]):
@@ -72,6 +85,13 @@ for path, node in nodes.items():
     invocation = base + mandatory + positional
     admit(invocation, path)
     counts["invocations"] += 1
+    for owner, opt in excluded:
+        # Insert at the declaring group before routing to the excluded branch.
+        fail(base[:owner] + option_tokens(opt) + base[owner:] + mandatory + positional, "unexpected_argument")
+        counts["rejections"] += 1
+        if not any(current["name"] == opt["name"] for current in options):
+            fail(invocation + option_tokens(opt), "unknown_option")
+            counts["rejections"] += 1
     # Options marked inherited are usable before child routing, not just at a leaf.
     for opt in options:
         if opt["required"]:

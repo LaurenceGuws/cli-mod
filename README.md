@@ -99,6 +99,15 @@ Help places the option at its declaring group; completion never suggests its
 spelling after child selection. It composes with strict positional-first or
 literal positional leaves without treating the ancestor prefix as a local option.
 
+A child may exclude inherited options by canonical name, including prefix-only
+options. For example, use `.exclude_inherited = &.{"port"}` on a server child
+when the parent's `--port` selects a client destination. The excluded option
+and its defaults, requirements and relations are absent throughout that
+subtree. A child cannot be selected after an explicit excluded option was
+supplied; the parser rejects the child token and completion omits it.
+A separately declared option may reuse the excluded spelling without
+inheriting its binding or relations.
+
 An invocation's `option` and `optionAt` return explicit occurrences only.
 `optionCount` counts those occurrences; `effectiveOption` uses a declared
 fallback if the option was absent. Defaults take no binding storage and
@@ -162,7 +171,7 @@ Agents receive canonical paths, aliases, executable/group status, local
 option declarations, inheritance, positional cardinality, closed choices,
 defaults, constraints, forwarding behaviour and built-in syntax. The root
 path segment names the grammar and is not part of argv. Visible inherited
-options and relations are resolved from ancestor paths; no duplicate
+options and relations are resolved from ancestor paths and branch exclusions; no duplicate
 catalogue is emitted. Internal action enum tags, live values and runtime
 availability are not exposed. Large integers are encoded losslessly.
 

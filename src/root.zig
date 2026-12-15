@@ -166,6 +166,9 @@ pub fn Grammar(comptime Action: type) type {
             action: ?Action = null,
             children: []const Command = &.{},
             options: []const Option = &.{},
+            /// Canonical ancestor option names removed at this child boundary.
+            /// Exclusions persist through descendants; a new local declaration may reuse the spelling.
+            exclude_inherited: []const []const u8 = &.{},
             arguments: []const Argument = &.{},
             forward: bool = false,
             examples: []const []const u8 = &.{},
@@ -190,6 +193,13 @@ pub fn Grammar(comptime Action: type) type {
             /// before option parsing. Local help is reached through the root help path.
             literal_required_positionals: bool = false,
 
+            fn excludesInherited(self: Command, name: []const u8) bool {
+                for (self.exclude_inherited) |excluded| {
+                    if (eq(excluded, name)) return true;
+                }
+                return false;
+            }
+
             /// Effective root version spellings (call on the root declaration).
             pub fn versionOptions(self: Command) []const []const u8 {
                 return self.version_options orelse default_version_options;
@@ -212,12 +222,28 @@ pub fn Grammar(comptime Action: type) type {
                 return self.nodes[0..self.len];
             }
 
+            /// Whether an option at its declaring path depth remains visible.
+            /// Includes prefix-only bindings, independent of where their spelling is admitted.
+            pub fn optionVisible(self: Scope, depth: usize, option: Option) bool {
+                if (depth + 1 == self.len) return true;
+                if (!option.inherited) return false;
+                for (self.nodes[depth + 1 .. self.len]) |node| {
+                    if (node.excludesInherited(option.name)) return false;
+                }
+                return true;
+            }
+
             /// Whether a relation declared at this path depth applies in the
-            /// selected scope. A local operand never binds a descendant's same-name option.
+            /// selected scope. An excluded/local operand never binds a replacement option.
             pub fn relationVisible(self: Scope, depth: usize, relation: Relation) bool {
                 if (depth + 1 == self.len) return true;
-                for (self.nodes[depth].options) |spec| {
-                    if (!spec.inherited and (eq(spec.name, relation.option) or eq(spec.name, relation.other))) return false;
+                var declared = self;
+                declared.len = depth + 1;
+                for (declared.path(), 0..) |node, owner| {
+                    for (node.options) |spec| {
+                        if (!eq(spec.name, relation.option) and !eq(spec.name, relation.other)) continue;
+                        if (declared.optionVisible(owner, spec) and !self.optionVisible(owner, spec)) return false;
+                    }
                 }
                 return true;
             }
@@ -405,7 +431,7 @@ pub fn Grammar(comptime Action: type) type {
             }
             for (scope.path(), 0..) |node, depth| {
                 for (node.options) |*spec| {
-                    if (!spec.required or (depth + 1 != scope.len and !spec.inherited)) continue;
+                    if (!spec.required or !scope.optionVisible(depth, spec.*)) continue;
                     if (countOption(state.bindings, spec.name) == 0) {
                         return .{ .failure = fail(scope, .missing_option, null, spec.name) };
                     }
@@ -488,8 +514,9 @@ pub fn Grammar(comptime Action: type) type {
                 }
             }
             if (!state.literal) {
-                if (!optional_pending and state.positional_count == 0 and !hasLocalOption(state.bindings)) {
+                if (!optional_pending and state.positional_count == 0) {
                     for (state.scope.current().children) |*child| {
+                        if (!childAcceptsBindings(child, state.bindings)) continue;
                         var child_scope = state.scope;
                         child_scope.nodes[child_scope.len] = child;
                         child_scope.len += 1;
@@ -503,7 +530,7 @@ pub fn Grammar(comptime Action: type) type {
                 if (!state.help_path) {
                     for (state.scope.path(), 0..) |node, depth| {
                         for (node.options) |*option| {
-                            if (depth + 1 != state.scope.len and (!option.inherited or option.prefix_only)) continue;
+                            if (!state.scope.optionVisible(depth, option.*) or (depth + 1 != state.scope.len and option.prefix_only)) continue;
                             if (!optionAvailable(state, option)) continue;
                             collect.add(.{ .spelling = .{ .long = option.name }, .description = option.description });
                             if (!optional_pending) {
@@ -598,11 +625,14 @@ pub fn Grammar(comptime Action: type) type {
             return true;
         }
 
-        fn hasLocalOption(bindings: []const Binding) bool {
+        fn childAcceptsBindings(child: *const Command, bindings: []const Binding) bool {
             for (bindings) |binding| {
-                if (binding.source == .option and !binding.source.option.inherited) return true;
+                if (binding.source == .option) {
+                    const spec = binding.source.option;
+                    if (!spec.inherited or child.excludesInherited(spec.name)) return false;
+                }
             }
-            return false;
+            return true;
         }
 
         fn hasNonPrefixOption(bindings: []const Binding) bool {
@@ -765,9 +795,9 @@ pub fn Grammar(comptime Action: type) type {
                 }
                 if (!literal and positional_count == 0) {
                     if (findChild(command, word)) |child| {
-                        // Do not reinterpret a local option as a descendant input, or
-                        // silently execute a different action after accepting it.
-                        if (hasLocalOption(scratch[scope_start..used])) {
+                        // Never drop an admitted option or let an excluded binding
+                        // select another action, even if the spelling is redeclared there.
+                        if (!childAcceptsBindings(child, scratch[0..used])) {
                             return .{ .failure = fail(scope, .unexpected_argument, at, null) };
                         }
                         scope.nodes[scope.len] = child;
@@ -872,15 +902,29 @@ pub fn Grammar(comptime Action: type) type {
                 if (!validPresentationText(example)) @compileError("invalid CLI example");
             }
             if (node.action == null and node.children.len == 0) @compileError("empty CLI command");
+            var scope: Scope = .{};
+            for (parents) |parent| {
+                scope.nodes[scope.len] = parent;
+                scope.len += 1;
+            }
+            for (node.exclude_inherited, 0..) |name, i| {
+                const spec = findOptionName(&scope, name) orelse @compileError("CLI exclusion requires a visible inherited option");
+                if (!spec.inherited) @compileError("CLI exclusion requires a visible inherited option");
+                for (node.exclude_inherited[0..i]) |previous| {
+                    if (eq(name, previous)) @compileError("duplicate CLI inherited option exclusion");
+                }
+            }
+            scope.nodes[scope.len] = node;
+            scope.len += 1;
             if (node.literal_arguments) {
                 if (node.action == null or node.arguments.len == 0 or node.options.len != 0 or
                     node.forward or node.delimiter != .anywhere or node.help_standalone)
                 {
                     @compileError("invalid CLI literal positional policy");
                 }
-                for (parents) |parent| {
+                for (parents, 0..) |parent, depth| {
                     for (parent.options) |option| {
-                        if (option.inherited and !option.prefix_only) @compileError("literal CLI arguments cannot inherit options");
+                        if (scope.optionVisible(depth, option) and !option.prefix_only) @compileError("literal CLI arguments cannot inherit options");
                     }
                 }
             }
@@ -890,9 +934,9 @@ pub fn Grammar(comptime Action: type) type {
                 {
                     @compileError("invalid CLI positional-first policy");
                 }
-                for (parents) |parent| {
+                for (parents, 0..) |parent, depth| {
                     for (parent.options) |option| {
-                        if (option.inherited and !option.prefix_only) @compileError("positional-first CLI cannot inherit options");
+                        if (scope.optionVisible(depth, option) and !option.prefix_only) @compileError("positional-first CLI cannot inherit options");
                     }
                 }
             }
@@ -990,9 +1034,9 @@ pub fn Grammar(comptime Action: type) type {
                 for (node.options[0..i]) |previous| {
                     if (optionCollision(spec, previous)) @compileError("duplicate CLI option");
                 }
-                for (parents) |parent| {
+                for (parents, 0..) |parent, depth| {
                     for (parent.options) |previous| {
-                        if (previous.inherited and optionCollision(spec, previous)) {
+                        if (scope.optionVisible(depth, previous) and optionCollision(spec, previous)) {
                             @compileError("CLI option shadows an inherited option");
                         }
                     }
@@ -1009,13 +1053,6 @@ pub fn Grammar(comptime Action: type) type {
                     @compileError("only the final CLI positional may be optional or repeated");
                 }
             }
-            var scope: Scope = .{};
-            for (parents) |parent| {
-                scope.nodes[scope.len] = parent;
-                scope.len += 1;
-            }
-            scope.nodes[scope.len] = node;
-            scope.len += 1;
             for (node.relations, 0..) |relation, i| {
                 if (eq(relation.option, relation.other)) @compileError("invalid CLI option relation");
                 const first = findOptionName(&scope, relation.option) orelse @compileError("invalid CLI option relation");
@@ -1087,7 +1124,7 @@ pub fn Grammar(comptime Action: type) type {
         fn findOptionName(scope: *const Scope, name: []const u8) ?*const Option {
             for (scope.path(), 0..) |node, depth| {
                 for (node.options) |*spec| {
-                    if (depth + 1 != scope.len and !spec.inherited) continue;
+                    if (!scope.optionVisible(depth, spec.*)) continue;
                     if (eq(spec.name, name)) return spec;
                 }
             }
@@ -1097,7 +1134,7 @@ pub fn Grammar(comptime Action: type) type {
         fn findOption(scope: *const Scope, spelling: []const u8) ?*const Option {
             for (scope.path(), 0..) |node, depth| {
                 for (node.options) |*spec| {
-                    if (depth + 1 != scope.len and (!spec.inherited or spec.prefix_only)) continue;
+                    if (!scope.optionVisible(depth, spec.*) or (depth + 1 != scope.len and spec.prefix_only)) continue;
                     if (std.mem.startsWith(u8, spelling, "--") and eq(spelling[2..], spec.name)) {
                         return spec;
                     }

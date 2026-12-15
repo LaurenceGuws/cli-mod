@@ -35,6 +35,6 @@ pub const root: G.Command = .{
             }, .default_value = .{ .text = "ppm" } },
             .{ .name = "grid", .description = "Grid spacing", .kind = .unsigned, .value_syntax = .next_literal, .value_if_omitted = .{ .unsigned = 100 } },
         } },
-        .{ .name = "launch", .description = "Forward exact application arguments", .action = .launch, .forward = true },
+        .{ .name = "launch", .description = "Forward exact application arguments", .action = .launch, .forward = true, .exclude_inherited = &.{"socket"} },
     },
 };
