@@ -35,6 +35,14 @@ default; `max_occurrences` explicitly admits bounded repetitions.
   A valued option may select value_syntax=next_literal: only a separate
   token is admitted, and that token is consumed literally even if it starts
   with a dash or is a help/delimiter spelling.
+  On an executable leaf only, `value_if_omitted` can additionally supply
+  a typed value when the option is present and there is no next token or
+  the next token begins with two hyphens. The latter token remains for
+  ordinary admission, including unknown long options, help and delimiter.
+  All other separate tokens (including empty text, single-hyphen and
+  short-option spellings) are consumed as explicit values and validated;
+  attached equals syntax remains rejected. This is deterministic even
+  when the next token is not a recognized option.
 - Flags have no attached value. Text values preserve exact bytes, including
   empty strings. A dash-prefixed text value longer than one byte must be
   attached with equals. A single hyphen is a normal value.
@@ -133,6 +141,15 @@ does not consume scratch or input budgets, and is not an explicit
 occurrence. Applications should keep sensitive or environment-dependent
 defaults outside the declaration because help displays declared defaults.
 
+`value_if_omitted` differs from `default_value`: it records an explicit
+occurrence and therefore satisfies presence requirements, counts toward
+the occurrence and storage bounds, and may be used on a required or
+repeated valued option. Its tag and text choices must match the
+declaration. It requires the separate literal value policy on a leaf.
+An absent option still has no binding. If both constants are declared,
+the absent-option fallback and present-without-value constant are
+independent.
+
 A command may declare pairwise `relations` between two distinct canonical
 option names visible in that scope. A conflict is symmetric; a requirement
 is directed. Relations apply in their declaring command and descendants.
@@ -211,6 +228,7 @@ option's display label defaults to TEXT, INT or UINT; changing that label
 does not change its accepted syntax. Examples are consumer-authored text,
 not independently parsed or executed. Help also lists closed choices,
 constant fallback values, maximum repeat counts and visible constraints.
+Optional separate values show a bracketed label and the explicit omitted-value constant.
 Choice and text-default spellings are quoted in the human-readable
 description, without reading runtime values.
 
@@ -322,6 +340,11 @@ and inherited (booleans), max_occurrences (positive integer), choices
 (array) and default_value (scalar or null). An optional value_syntax field
 ("next_literal", absent means "standard") restricts the value form
 and allows the next literal token, including dash-prefixed values.
+An optional `value_if_omitted` field uses the declared kind's lossless
+scalar encoding and describes a supplied option with no separate value;
+absence of the field means a value is mandatory when the option occurs.
+With this field, a following double-hyphen token stays in ordinary
+admission. The previous `default_value` meaning is unchanged.
 
 An argument contains name (display label), description, kind (text,
 signed or unsigned), min and max (integer cardinalities) and choices.
@@ -354,12 +377,21 @@ model.
 
 ## Partial parsing and completion
 
+An optional separate value offers valid value candidates and long option
+spellings at an empty prefix or a single hyphen. A prefix beginning with
+two hyphens selects normal option completion; other nonempty prefixes
+select value completion. Short flags cannot bypass a pending optional
+value, nor can dynamic values beginning with two hyphens occupy it.
+
 Completion consumes the already-completed argv tokens and a separate unfinished
 token, which may be empty. Both count toward the same limits as ordinary
 parsing. The command scope, consumed option identities and positional values
 come from the very same scanner used by full parsing. Only the final pending
 option value and missing final required inputs are treated as incomplete rather
 than errors. Other invalid completed tokens retain the original syntax failure.
+A completed optional-valued option contributes its omitted-value binding in
+partial contexts even if its unfinished value may replace that binding at
+full admission. Completion never authorizes execution.
 
 Static candidates are ordered by declaration: child names and aliases,
 visible options with remaining occurrence capacity and no immediate conflict,

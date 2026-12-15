@@ -62,6 +62,9 @@ pub fn build(b: *std.Build) void {
         "invalid CLI positional-first policy",
         "invalid CLI literal required positional policy",
         "invalid CLI literal required positional policy",
+        "invalid CLI omitted option value",
+        "invalid CLI omitted option value",
+        "invalid CLI omitted option value",
     };
     for (invalid_cases, 0..) |message, index| {
         const scenario = b.addOptions();

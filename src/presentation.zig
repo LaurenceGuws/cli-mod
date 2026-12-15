@@ -234,7 +234,13 @@ fn usage(comptime G: type, scope: G.Scope, w: *Writer, style: Style, group: bool
                 continue;
             }
             try w.print(" --{s}", .{option.name});
-            if (option.kind != .flag) try w.print(" {s}", .{valueName(option)});
+            if (option.kind != .flag) {
+                if (option.value_if_omitted != null) {
+                    try w.print(" [{s}]", .{valueName(option)});
+                } else {
+                    try w.print(" {s}", .{valueName(option)});
+                }
+            }
         }
     }
     if (optional) try w.writeAll(" [OPTIONS]");
@@ -298,12 +304,25 @@ fn optionRow(w: *Writer, style: Style, option: cli.Option, inherited: bool) Erro
     try w.print("--{s}", .{option.name});
     if (option.kind != .flag) {
         const label = valueName(option);
-        try w.print(" {s}", .{label});
-        width += 1 + label.len;
+        if (option.value_if_omitted != null) {
+            try w.print(" [{s}]", .{label});
+            width += 3 + label.len;
+        } else {
+            try w.print(" {s}", .{label});
+            width += 1 + label.len;
+        }
     }
     try endLabel(w, style, width);
     try w.writeAll(option.description);
-    if (option.value_syntax == .next_literal) try w.writeAll("; separate literal value");
+    if (option.value_if_omitted) |value| {
+        try w.writeAll("; separate optional value (omit before -- options); if omitted: ");
+        switch (value) {
+            .flag => {},
+            .text => |text| try std.json.Stringify.value(text, .{}, w),
+            .signed => |number| try w.print("{d}", .{number}),
+            .unsigned => |number| try w.print("{d}", .{number}),
+        }
+    } else if (option.value_syntax == .next_literal) try w.writeAll("; separate literal value");
     try writeChoices(w, option.choices);
     if (option.max_occurrences > 1) try w.print("; up to {d} occurrences", .{option.max_occurrences});
     if (option.default_value) |value| {

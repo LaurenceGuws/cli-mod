@@ -12,7 +12,7 @@ semantic validation, execution, output schemas and exit status policy.
 The initial parser supports nested commands and aliases, executable command
 groups, inherited options, flags, text and decimal integers, required options,
 bounded positional arguments, closed text choices, enum-derived choices,
-constant option defaults, bounded repeated options, configurable root version
+constant option defaults, optional separate option values, bounded repeated options, configurable root version
 spellings, literal and ordered positional scopes and required children, strict token
 admission policies, explicit option
 conflicts and dependencies, offline help/version selection, exact argv
@@ -92,6 +92,13 @@ An invocation's `option` and `optionAt` return explicit occurrences only.
 fallback if the option was absent. Defaults take no binding storage and
 do not satisfy explicit-presence relations. Set `max_occurrences` to admit
 repetitions in input order.
+
+A leaf valued option with `value_syntax = .next_literal` can declare
+`value_if_omitted`, for example a grid spacing of 100 when `--grid` is
+supplied without a value. The option remains absent when not supplied.
+The next token is its explicit value unless absent or beginning with
+two hyphens; an invalid supplied value is never silently replaced.
+Help, completion and discovery share this opt-in policy.
 
 Declare pairwise syntax constraints in a command's `relations` slice, for
 example `.{ .kind = .conflicts, .option = "file", .other = "stdout" }`

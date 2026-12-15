@@ -204,6 +204,8 @@ foreach($case in $cases) {
                 ("capt", ["capture"]),
                 ("capture -42 --format pn", ["capture", "-42", "--format", "png"]),
                 ("capture -42 --format=pn", ["capture", "-42", "--format=png"]),
+                ("capture -17 --grid 4", ["capture", "-17", "--grid", "42"]),
+                ("capture -42 --grid --fo", ["capture", "-42", "--grid", "--format"]),
                 ("win f --ag", ["win", "f", "--agent"]),
                 ('-s "socket path" win f --ag', ["-s", "socket path", "win", "f", "--agent"]),
                 ('apps "Alpha E', ["apps", "Alpha Editor"]),

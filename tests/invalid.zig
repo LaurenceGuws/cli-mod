@@ -144,6 +144,16 @@ const root: G.Command = switch (scenario) {
     36 => .{ .name = "app", .description = "App", .action = .run, .positionals_first = true },
     37 => .{ .name = "app", .description = "App", .children = &.{.{ .name = "leaf", .description = "Leaf", .action = .run, .literal_required_positionals = true, .arguments = &.{.{ .name = "TEXT", .description = "Text" }} }} },
     38 => .{ .name = "app", .description = "App", .children = &.{.{ .name = "leaf", .description = "Leaf", .action = .run, .positionals_first = true, .literal_required_positionals = true, .help_standalone = true, .delimiter = .forbidden, .arguments = &.{.{ .name = "TEXT", .description = "Text", .min = 0 }} }} },
+
+    39 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
+        .{ .name = "grid", .description = "Grid", .kind = .unsigned, .value_if_omitted = .{ .unsigned = 100 } },
+    } },
+    40 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
+        .{ .name = "grid", .description = "Grid", .kind = .unsigned, .value_syntax = .next_literal, .value_if_omitted = .{ .text = "100" } },
+    } },
+    41 => .{ .name = "app", .description = "App", .action = .run, .options = &.{
+        .{ .name = "grid", .description = "Grid", .kind = .text, .value_syntax = .next_literal, .choices = &.{.{ .value = "a" }}, .value_if_omitted = .{ .text = "b" } },
+    } },
     else => @compileError("unknown negative test scenario"),
 };
 

@@ -94,6 +94,9 @@ pub const Option = struct {
     default_value: ?Value = null,
     /// Literal-next mode is valid only for a valued option.
     value_syntax: ValueSyntax = .standard,
+    /// Explicit value for a present next_literal option when the next token
+    /// is absent or begins with "--". Unlike default_value, this binds an occurrence.
+    value_if_omitted: ?Value = null,
 };
 
 /// A positional slot. Only the final slot may be optional or repeated.
@@ -301,6 +304,8 @@ pub fn Grammar(comptime Action: type) type {
                     .option => |spec| spec.value_syntax == .next_literal,
                     .argument => false,
                 };
+                if (self.source == .option and self.source.option.value_if_omitted != null and
+                    std.mem.startsWith(u8, value, "--")) return false;
                 const strict_positional = self.source == .argument and scope.current().delimiter == .leading;
                 if (!self.literal and !literal_next and self.attachment.len == 0 and value.len != 0 and
                     value[0] == '-' and (strict_positional or
@@ -439,9 +444,13 @@ pub fn Grammar(comptime Action: type) type {
                 result.forwarded = tail;
                 return .{ .suggestions = result };
             }
+            var optional_pending = false;
             if (state.pending) |option| {
                 result.value = .{ .source = .{ .option = option }, .prefix = prefix, .max_bytes = state.remaining_bytes };
-                return finishCompletion(result, &collect);
+                optional_pending = option.value_if_omitted != null and (prefix.len == 0 or eq(prefix, "-"));
+                if (!optional_pending) return finishCompletion(result, &collect);
+                // Only long option spellings can follow an omitted value without
+                // being consumed as that option's explicit value.
             }
             const command = state.scope.current();
             const literal_required = command.literal_required_positionals and !requiredPositionalsPresent(command, state.positional_count);
@@ -463,7 +472,7 @@ pub fn Grammar(comptime Action: type) type {
                 }
             }
             if (!state.literal) {
-                if (state.positional_count == 0) {
+                if (!optional_pending and state.positional_count == 0) {
                     for (state.scope.current().children) |*child| {
                         var child_scope = state.scope;
                         child_scope.nodes[child_scope.len] = child;
@@ -481,8 +490,10 @@ pub fn Grammar(comptime Action: type) type {
                             if (depth + 1 != state.scope.len and !option.inherited) continue;
                             if (!optionAvailable(state, option)) continue;
                             collect.add(.{ .spelling = .{ .long = option.name }, .description = option.description });
-                            if (option.short) |short| {
-                                collect.add(.{ .spelling = .{ .short = short }, .description = option.description });
+                            if (!optional_pending) {
+                                if (option.short) |short| {
+                                    collect.add(.{ .spelling = .{ .short = short }, .description = option.description });
+                                }
                             }
                         }
                     }
@@ -490,7 +501,7 @@ pub fn Grammar(comptime Action: type) type {
                         (!command.help_standalone or state.bindings.len == 0))
                     {
                         collect.add(.{ .spelling = .{ .long = "help" }, .description = "Show this help" });
-                        collect.add(.{ .spelling = .{ .short = 'h' }, .description = "Show this help" });
+                        if (!optional_pending) collect.add(.{ .spelling = .{ .short = 'h' }, .description = "Show this help" });
                     }
                     if (argv.len == 0) {
                         collect.add(.{ .spelling = .{ .word = "help" }, .description = "Show command help" });
@@ -505,7 +516,7 @@ pub fn Grammar(comptime Action: type) type {
                     }
                 }
             }
-            if (!state.help_path and state.scope.current().action != null) {
+            if (!optional_pending and !state.help_path and state.scope.current().action != null) {
                 if (positionalAt(state.scope.current(), state.positional_count)) |argument| {
                     if (command.positionals_first and hasOption(state.bindings)) return finishCompletion(result, &collect);
                     // A partial minus is useful for signed coordinates and literal text.
@@ -695,6 +706,14 @@ pub fn Grammar(comptime Action: type) type {
                         if (equals != null) return .{ .failure = fail(scope, .unexpected_value, at, spec.name) };
                         break :blk .{ .flag = {} };
                     } else blk: {
+                        if (spec.value_if_omitted) |value| {
+                            if (at + 1 == argv.len or std.mem.startsWith(u8, argv[at + 1], "--")) {
+                                if (at + 1 == argv.len and prefix != null and !std.mem.startsWith(u8, prefix.?, "--")) {
+                                    pending = spec;
+                                }
+                                break :blk value;
+                            }
+                        }
                         const text = if (equals) |offset| word[offset + 1 ..] else next: {
                             if (at + 1 == argv.len) {
                                 if (prefix != null) {
@@ -903,6 +922,14 @@ pub fn Grammar(comptime Action: type) type {
                         (value == .text and (!shell.validField(value.text) or !choiceAllows(spec.choices, value.text))))
                     {
                         @compileError("invalid CLI option default");
+                    }
+                }
+                if (spec.value_if_omitted) |value| {
+                    if (node.children.len != 0 or spec.kind == .flag or spec.value_syntax != .next_literal or
+                        std.meta.activeTag(value) != spec.kind or
+                        (value == .text and (!shell.validField(value.text) or !choiceAllows(spec.choices, value.text))))
+                    {
+                        @compileError("invalid CLI omitted option value");
                     }
                 }
                 if (spec.value_name) |label| {

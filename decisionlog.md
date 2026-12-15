@@ -269,3 +269,18 @@ positional tokens bypass option interpretation. Contextual help uses the
 root help path. Parser, completion, help and discovery share that policy.
 No product actions, query semantics or input source discovery enter the
 library; all previous grammar defaults remain unchanged.
+
+
+## D0019 | 2026-12-15 | Optional separate literal option values
+
+WMIO's screenshot interface distinguishes absent --grid, bare --grid
+(with a declared spacing), and --grid SPACING. Describe that shape
+without inventing a second parser or changing existing consumer grammar.
+On a leaf next_literal valued option, value_if_omitted supplies an
+explicit typed binding when no next token exists or the next token
+begins with two hyphens. Every other token is validated as the supplied
+value, not reinterpreted after failure. Keep absence defaults distinct,
+retain occurrence and conflict checks, expose bracketed value help and
+an additive lossless discovery field, and offer appropriate long option
+or value candidates in partial admission. No product mutation or
+installed release change is implied.

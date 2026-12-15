@@ -84,6 +84,15 @@ for path, node in nodes.items():
         else:
             admit(invocation + option_tokens(opt), path)
             counts["invocations"] += 1
+        if "value_if_omitted" in opt:
+            name = syntax["long_option_prefix"] + opt["name"]
+            other = [token for item in required if item is not opt for token in option_tokens(item)]
+            stem = base + other + positional
+            admit(stem + [name], path)
+            counts["invocations"] += 1
+            fail(stem + [name + "=42"], "unexpected_value")
+            counts["rejections"] += 1
+            assert opt["value_syntax"] == "next_literal"
         if opt["short"]:
             other = [token for item in required if item is not opt for token in option_tokens(item)]
             admit(base + other + option_tokens(opt, short=True) + positional, path)

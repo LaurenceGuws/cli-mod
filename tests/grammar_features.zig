@@ -411,3 +411,102 @@ test "literal required positionals preserve option-shaped data before normal opt
     try Ordered.writeSchema(&ordered_root, .{}, &writer);
     try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"literal_required_positionals\":true") != null);
 }
+
+const Optional = cli.Grammar(enum { capture });
+const optional_root: Optional.Command = .{
+    .name = "demo",
+    .description = "Optional value example",
+    .children = &.{.{
+        .name = "capture",
+        .description = "Capture",
+        .action = .capture,
+        .help_standalone = true,
+        .delimiter = .forbidden,
+        .options = &.{
+            .{ .name = "grid", .description = "Grid spacing", .kind = .unsigned, .value_name = "SPACING", .value_syntax = .next_literal, .value_if_omitted = .{ .unsigned = 100 }, .max_occurrences = 2 },
+            .{ .name = "label", .short = 'l', .description = "Label", .kind = .text, .value_syntax = .next_literal, .value_if_omitted = .{ .text = "auto" }, .default_value = .{ .text = "none" } },
+            .{ .name = "output", .short = 'o', .description = "Output", .kind = .text, .value_syntax = .next_literal },
+            .{ .name = "plain", .description = "No grid" },
+        },
+        .relations = &.{.{ .kind = .conflicts, .option = "grid", .other = "plain" }},
+    }},
+};
+
+test "optional literal next values distinguish absence presence and explicit value" {
+    var scratch: [8]cli.Binding = undefined;
+    const absent = Optional.parse(&optional_root, &.{"capture"}, &scratch, .{}).invoke;
+    try std.testing.expect(absent.option("grid") == null);
+    try std.testing.expectEqualStrings("none", absent.effectiveOption("label").?.text);
+    const bare = Optional.parse(&optional_root, &.{ "capture", "--grid" }, &scratch, .{}).invoke;
+    try std.testing.expectEqual(@as(u64, 100), bare.option("grid").?.unsigned);
+    try std.testing.expectEqual(@as(usize, 1), bare.optionCount("grid"));
+    const repeated = Optional.parse(&optional_root, &.{ "capture", "--grid", "--output", "--literal", "--grid", "50" }, &scratch, .{}).invoke;
+    try std.testing.expectEqual(@as(u64, 100), repeated.optionAt("grid", 0).?.unsigned);
+    try std.testing.expectEqual(@as(u64, 50), repeated.optionAt("grid", 1).?.unsigned);
+    try std.testing.expectEqualStrings("--literal", repeated.option("output").?.text);
+    const omitted = Optional.parse(&optional_root, &.{ "capture", "--label" }, &scratch, .{}).invoke;
+    try std.testing.expectEqualStrings("auto", omitted.effectiveOption("label").?.text);
+    for ([_][]const u8{ "", "-h", "-o", "-", "two words" }) |text| {
+        const explicit = Optional.parse(&optional_root, &.{ "capture", "--label", text }, &scratch, .{}).invoke;
+        try std.testing.expectEqualStrings(text, explicit.option("label").?.text);
+    }
+    for ([_][]const []const u8{
+        &.{ "capture", "--grid", "-1" },
+        &.{ "capture", "--grid", "" },
+        &.{ "capture", "--grid", "-h" },
+        &.{ "capture", "--grid", "oops" },
+        &.{ "capture", "--grid", "18446744073709551616" },
+        &.{ "capture", "--grid", "--unknown" },
+        &.{ "capture", "--grid", "--help" },
+        &.{ "capture", "--grid", "--" },
+        &.{ "capture", "--grid=50" },
+        &.{ "capture", "--grid", "--plain" },
+        &.{ "capture", "--grid", "--grid", "--grid" },
+    }) |argv| try std.testing.expect(Optional.parse(&optional_root, argv, &scratch, .{}) == .failure);
+    try std.testing.expectEqual(cli.Code.storage_exhausted, Optional.parse(&optional_root, &.{ "capture", "--grid" }, scratch[0..0], .{}).failure.code);
+}
+
+test "optional literal next completion preserves both admission paths" {
+    var scratch: [8]cli.Binding = undefined;
+    var candidates: [16]cli.Candidate = undefined;
+    const blank = Optional.complete(&optional_root, &.{ "capture", "--grid" }, "", &scratch, &candidates, .{}).suggestions;
+    try expectCandidatesOptional(blank, &.{ "--grid", "--label", "--output" });
+    try std.testing.expect(blank.value.?.accepts(blank.scope, "50"));
+    try std.testing.expect(!blank.value.?.accepts(blank.scope, "--output"));
+    const minus = Optional.complete(&optional_root, &.{ "capture", "--grid" }, "-", &scratch, &candidates, .{}).suggestions;
+    try expectCandidatesOptional(minus, &.{ "--grid", "--label", "--output" });
+    const long = Optional.complete(&optional_root, &.{ "capture", "--grid" }, "--o", &scratch, &candidates, .{}).suggestions;
+    try expectCandidatesOptional(long, &.{"--output"});
+    try std.testing.expect(long.value == null);
+    const value = Optional.complete(&optional_root, &.{ "capture", "--grid" }, "5", &scratch, &candidates, .{}).suggestions;
+    try expectCandidatesOptional(value, &.{});
+    try std.testing.expect(value.value.?.accepts(value.scope, "50"));
+    const label = Optional.complete(&optional_root, &.{ "capture", "--label" }, "", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expect(label.value.?.accepts(label.scope, "-o"));
+    try std.testing.expect(!label.value.?.accepts(label.scope, "--output"));
+    try expectCandidatesOptional(label, &.{ "--grid", "--output", "--plain" });
+}
+
+fn expectCandidatesOptional(result: Optional.Completion, expected: []const []const u8) !void {
+    try std.testing.expectEqual(expected.len, result.candidates.len);
+    for (result.candidates, expected) |candidate, word| {
+        var bytes: [128]u8 = undefined;
+        var writer = std.Io.Writer.fixed(&bytes);
+        try candidate.writeValue(&writer);
+        try std.testing.expectEqualStrings(word, writer.buffered());
+    }
+}
+
+test "optional literal next help and discovery describe present omitted value" {
+    var scratch: [8]cli.Binding = undefined;
+    var bytes: [8192]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    const help = Optional.parse(&optional_root, &.{ "help", "capture" }, &scratch, .{}).help;
+    try Optional.writeHelp(help, &writer, .plain);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "--grid [SPACING]") != null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "if omitted: 100") != null);
+    writer = .fixed(&bytes);
+    try Optional.writeSchema(&optional_root, .{}, &writer);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"value_if_omitted\":100,\"default_value\":null") != null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"value_if_omitted\":\"auto\",\"default_value\":\"none\"") != null);
+}

@@ -64,9 +64,12 @@ cases = [
     (["complete", "apps", "Alpha's "], ["Alpha's \"Editor\""]),
     (["complete", "win", "f", "--agent=op"],
      ["--agent=operator one", "--agent=operator's \"desk\""]),
-    (["complete", "capture", "-"], ["--socket", "-s", "--format", "--help", "-h", "--", "-42"]),
+    (["complete", "capture", "-"], ["--socket", "-s", "--format", "--grid", "--help", "-h", "--", "-42"]),
     (["complete", "capture", "-42", "--format", "p"], ["ppm", "png"]),
     (["complete", "capture", "-42", "--format=pn"], ["--format=png"]),
+    (["complete", "capture", "-42", "--grid", "4"], ["42"]),
+    (["complete", "capture", "-42", "--grid", "--fo"], ["--format"]),
+    (["complete", "capture", "-42", "--grid", ""], ["--socket", "--format", "--help", "42"]),
 ]
 expected_schema = subprocess.check_output([probe, "__cli_describe_v1"], timeout=5).decode("utf-8")
 for shell in shells:

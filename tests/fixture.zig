@@ -33,6 +33,7 @@ pub const root: G.Command = .{
                 .{ .value = "ppm", .description = "Portable pixmap" },
                 .{ .value = "png", .description = "Portable network graphics" },
             }, .default_value = .{ .text = "ppm" } },
+            .{ .name = "grid", .description = "Grid spacing", .kind = .unsigned, .value_syntax = .next_literal, .value_if_omitted = .{ .unsigned = 100 } },
         } },
         .{ .name = "launch", .description = "Forward exact application arguments", .action = .launch, .forward = true },
     },

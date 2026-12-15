@@ -121,6 +121,15 @@ fn command(comptime G: type, node: *const G.Command, path: *[8][]const u8, depth
             try json.objectField("value_syntax");
             try json.write(@tagName(option.value_syntax));
         }
+        if (option.value_if_omitted) |value| {
+            try json.objectField("value_if_omitted");
+            switch (value) {
+                .flag => try json.write(null),
+                .text => |text| try json.write(text),
+                .signed => |number| try json.write(number),
+                .unsigned => |number| try json.write(number),
+            }
+        }
         try json.objectField("default_value");
         if (option.default_value) |value| {
             std.debug.assert(value != .flag);
