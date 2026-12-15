@@ -67,8 +67,9 @@ pub const Relation = struct {
     other: []const u8,
 };
 
-/// Option value token admission. Literal-next mode consumes one exact separate token.
-pub const ValueSyntax = enum { standard, next_literal };
+/// Option value token admission. Both literal policies consume exact separate
+/// tokens; literal additionally admits an explicit equals-attached value.
+pub const ValueSyntax = enum { standard, next_literal, literal };
 
 /// Delimiter placement and dash-prefixed positional admission.
 pub const Delimiter = enum { anywhere, leading, forbidden };
@@ -97,7 +98,7 @@ pub const Option = struct {
     default_value: ?Value = null,
     /// Literal-next mode is valid only for a valued option.
     value_syntax: ValueSyntax = .standard,
-    /// Explicit value for a present next_literal option when the next token
+    /// Explicit value for a present literal-policy option when the next token
     /// is absent or begins with "--". Unlike default_value, this binds an occurrence.
     value_if_omitted: ?Value = null,
 };
@@ -340,10 +341,10 @@ pub fn Grammar(comptime Action: type) type {
                 if (value.len > self.max_bytes or std.mem.indexOfScalar(u8, value, 0) != null) return false;
                 if (convertSource(self.source, value) == null) return false;
                 const literal_next = switch (self.source) {
-                    .option => |spec| spec.value_syntax == .next_literal,
+                    .option => |spec| spec.value_syntax != .standard,
                     .argument => false,
                 };
-                if (self.source == .option and self.source.option.value_if_omitted != null and
+                if (self.attachment.len == 0 and self.source == .option and self.source.option.value_if_omitted != null and
                     std.mem.startsWith(u8, value, "--")) return false;
                 const strict_positional = self.source == .argument and scope.current().delimiter == .leading;
                 if (!self.literal and !literal_next and self.attachment.len == 0 and value.len != 0 and
@@ -501,7 +502,7 @@ pub fn Grammar(comptime Action: type) type {
             {
                 if (std.mem.indexOfScalar(u8, prefix, '=')) |offset| {
                     if (findOption(&state.scope, prefix[0..offset])) |option| {
-                        if (option.kind != .flag and option.value_syntax == .standard and optionAvailable(state, option)) {
+                        if (option.kind != .flag and option.value_syntax != .next_literal and optionAvailable(state, option)) {
                             result.value = .{
                                 .source = .{ .option = option },
                                 .prefix = prefix[offset + 1 ..],
@@ -761,7 +762,7 @@ pub fn Grammar(comptime Action: type) type {
                         break :blk .{ .flag = {} };
                     } else blk: {
                         if (spec.value_if_omitted) |value| {
-                            if (at + 1 == argv.len or std.mem.startsWith(u8, argv[at + 1], "--")) {
+                            if (equals == null and (at + 1 == argv.len or std.mem.startsWith(u8, argv[at + 1], "--"))) {
                                 if (at + 1 == argv.len and prefix != null and !std.mem.startsWith(u8, prefix.?, "--")) {
                                     pending = spec;
                                 }
@@ -1008,7 +1009,7 @@ pub fn Grammar(comptime Action: type) type {
                     }
                 }
                 if (spec.value_if_omitted) |value| {
-                    if (node.children.len != 0 or spec.kind == .flag or spec.value_syntax != .next_literal or
+                    if (node.children.len != 0 or spec.kind == .flag or spec.value_syntax == .standard or
                         std.meta.activeTag(value) != spec.kind or
                         (value == .text and (!shell.validField(value.text) or !choiceAllows(spec.choices, value.text))))
                     {

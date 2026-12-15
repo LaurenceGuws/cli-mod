@@ -61,14 +61,17 @@ excluded ancestor. Prefix-only spelling admission still applies independently.
   Bundled short flags and concatenated short values are not supported.
   A valued option may select value_syntax=next_literal: only a separate
   token is admitted, and that token is consumed literally even if it starts
-  with a dash or is a help/delimiter spelling.
+  with a dash or is a help/delimiter spelling. The additive
+  value_syntax=literal policy has the same separate-token behavior and
+  also accepts an equals-attached value, which is always explicit.
   On an executable leaf only, `value_if_omitted` can additionally supply
   a typed value when the option is present and there is no next token or
   the next token begins with two hyphens. The latter token remains for
   ordinary admission, including unknown long options, help and delimiter.
   All other separate tokens (including empty text, single-hyphen and
   short-option spellings) are consumed as explicit values and validated;
-  attached equals syntax remains rejected. This is deterministic even
+  attached equals syntax remains rejected for next_literal, and is explicit
+  for literal (including empty or double-hyphen text). This is deterministic even
   when the next token is not a recognized option.
 - Flags have no attached value. Text values preserve exact bytes, including
   empty strings. A dash-prefixed text value longer than one byte must be
@@ -176,7 +179,7 @@ defaults outside the declaration because help displays declared defaults.
 occurrence and therefore satisfies presence requirements, counts toward
 the occurrence and storage bounds, and may be used on a required or
 repeated valued option. Its tag and text choices must match the
-declaration. It requires the separate literal value policy on a leaf.
+declaration. It requires a literal value policy on a leaf.
 An absent option still has no binding. If both constants are declared,
 the absent-option fallback and present-without-value constant are
 independent.
@@ -391,8 +394,9 @@ short (one ASCII letter or null), description, kind (one of flag, text,
 signed, unsigned), value_name (declared display label or null), required
 and inherited (booleans), max_occurrences (positive integer), choices
 (array) and default_value (scalar or null). An optional value_syntax field
-("next_literal", absent means "standard") restricts the value form
-and allows the next literal token, including dash-prefixed values.
+("next_literal" or "literal", absent means "standard") describes the value
+form. Both allow the next literal token, including dash-prefixed values;
+only "literal" also admits equals-attached values.
 An optional `value_if_omitted` field uses the declared kind's lossless
 scalar encoding and describes a supplied option with no separate value;
 absence of the field means a value is mandatory when the option occurs.

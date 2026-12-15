@@ -114,12 +114,17 @@ fallback if the option was absent. Defaults take no binding storage and
 do not satisfy explicit-presence relations. Set `max_occurrences` to admit
 repetitions in input order.
 
-A leaf valued option with `value_syntax = .next_literal` can declare
+A valued option with `value_syntax = .literal` accepts both an exact separate
+token (including dash-prefixed compound values) and an equals-attached value.
+The stricter `next_literal` policy remains separate-only.
+
+A leaf valued option with either literal policy can declare
 `value_if_omitted`, for example a grid spacing of 100 when `--grid` is
 supplied without a value. The option remains absent when not supplied.
 The next token is its explicit value unless absent or beginning with
 two hyphens; an invalid supplied value is never silently replaced.
-Help, completion and discovery share this opt-in policy.
+An attached value under `literal` is always explicit, never the omitted-value
+constant. Help, completion and discovery share this opt-in policy.
 
 Declare pairwise syntax constraints in a command's `relations` slice, for
 example `.{ .kind = .conflicts, .option = "file", .other = "stdout" }`

@@ -330,3 +330,14 @@ completion, help and discovery. A replacement declaration may reuse an
 excluded spelling without acquiring the original declaration's bindings or
 relations. Add an optional v1 discovery field; absent means no exclusions.
 Keep all previously pinned consumers unchanged until their scheduled upgrade.
+
+## D0023 | 2026-12-15 | Literal values with explicit attachment
+
+Snowman compound crop coordinates may begin with a minus. A new literal
+value syntax admits both exact separate and equals-attached tokens.
+Preserve next_literal's separate-only contract for strict consumers and
+the existing discovery field meanings. An attached value is always
+explicit, even when empty or preceding another option; omitted-value
+defaults only apply to separate spelling. Parser, partial admission,
+help and schema share the additive policy. No product-specific parsing
+enters the module.

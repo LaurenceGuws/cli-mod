@@ -353,6 +353,7 @@ fn optionRow(w: *Writer, style: Style, option: cli.Option, inherited: bool, dire
             .unsigned => |number| try w.print("{d}", .{number}),
         }
     } else if (option.value_syntax == .next_literal) try w.writeAll("; separate literal value");
+    if (option.value_syntax == .literal) try w.writeAll("; literal separate or equals-attached value");
     try writeChoices(w, option.choices);
     if (option.max_occurrences > 1) try w.print("; up to {d} occurrences", .{option.max_occurrences});
     if (option.default_value) |value| {

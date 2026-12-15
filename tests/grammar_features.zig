@@ -881,3 +881,59 @@ test "subtree exclusions remove required values defaults relations aliases and o
     try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "--port") == null);
     try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "--trace") == null);
 }
+
+const AttachedLiteral = cli.Grammar(enum { capture });
+const attached_literal_root: AttachedLiteral.Command = .{
+    .name = "demo",
+    .description = "Literal values",
+    .children = &.{.{
+        .name = "capture",
+        .description = "Capture",
+        .action = .capture,
+        .options = &.{
+            .{ .name = "region", .short = 'r', .description = "Rectangle", .kind = .text, .value_syntax = .literal },
+            .{ .name = "grid", .description = "Grid", .kind = .unsigned, .value_syntax = .literal, .value_if_omitted = .{ .unsigned = 100 } },
+            .{ .name = "label", .description = "Label", .kind = .text, .value_syntax = .literal, .value_if_omitted = .{ .text = "auto" } },
+            .{ .name = "quiet", .description = "Quiet" },
+        },
+    }},
+};
+
+test "literal policy admits attached and separate tokens and keeps explicit defaults distinct" {
+    var scratch: [16]cli.Binding = undefined;
+    for ([_][]const []const u8{
+        &.{ "capture", "--region", "-2,0,10,10" },
+        &.{ "capture", "--region=-2,0,10,10" },
+        &.{ "capture", "-r=-2,0,10,10" },
+    }) |argv| {
+        const parsed = AttachedLiteral.parse(&attached_literal_root, argv, &scratch, .{}).invoke;
+        try std.testing.expectEqualStrings("-2,0,10,10", parsed.option("region").?.text);
+    }
+    const attached = AttachedLiteral.parse(&attached_literal_root, &.{ "capture", "--grid=42", "--label=--literal", "--quiet" }, &scratch, .{}).invoke;
+    try std.testing.expectEqual(@as(u64, 42), attached.option("grid").?.unsigned);
+    try std.testing.expectEqualStrings("--literal", attached.option("label").?.text);
+    try std.testing.expect(attached.option("quiet").? == .flag);
+    const empty = AttachedLiteral.parse(&attached_literal_root, &.{ "capture", "--label=" }, &scratch, .{}).invoke;
+    try std.testing.expectEqualStrings("", empty.option("label").?.text);
+    const omitted = AttachedLiteral.parse(&attached_literal_root, &.{ "capture", "--grid", "--quiet" }, &scratch, .{}).invoke;
+    try std.testing.expectEqual(@as(u64, 100), omitted.option("grid").?.unsigned);
+    for ([_][]const u8{ "--grid=", "--grid=oops", "--grid=-1" }) |arg|
+        try std.testing.expectEqual(cli.Code.invalid_value, AttachedLiteral.parse(&attached_literal_root, &.{ "capture", arg, "--quiet" }, &scratch, .{}).failure.code);
+    var candidates: [16]cli.Candidate = undefined;
+    const result = AttachedLiteral.complete(&attached_literal_root, &.{"capture"}, "--region=-", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expectEqualStrings("-", result.value.?.prefix);
+    try std.testing.expectEqualStrings("--region=", result.value.?.attachment);
+    try std.testing.expect(result.value.?.accepts(result.scope, "-2,0,10,10"));
+    const label = AttachedLiteral.complete(&attached_literal_root, &.{"capture"}, "--label=--", &scratch, &candidates, .{}).suggestions;
+    try std.testing.expect(label.value.?.accepts(label.scope, "--literal"));
+    var bytes: [8192]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&bytes);
+    try label.value.?.writeReplacement(label.scope, "--literal", &writer);
+    try std.testing.expectEqualStrings("--label=--literal", writer.buffered());
+    writer = .fixed(&bytes);
+    try AttachedLiteral.writeSchema(&attached_literal_root, .{}, &writer);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"value_syntax\":\"literal\"") != null);
+    writer = .fixed(&bytes);
+    try AttachedLiteral.writeHelp(label.scope, &writer, .plain);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "literal separate or equals-attached value") != null);
+}
