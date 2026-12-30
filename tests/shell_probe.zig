@@ -50,41 +50,41 @@ pub fn main(init: std.process.Init) !void {
         try cli.shell.writePwsh("cli-mod-shell-probe", writer);
     } else if (std.mem.eql(u8, argv[1], "complete") or std.mem.eql(u8, argv[1], cli.shell.endpoint)) {
         if (argv.len < 3) return error.InvalidFixtureInvocation;
-        const native = std.mem.eql(u8, argv[1], cli.shell.endpoint);
+        const is_shell_endpoint = std.mem.eql(u8, argv[1], cli.shell.endpoint);
         const prefix = argv[argv.len - 1];
         // Deliberately malformed synthetic endpoint responses exercise refusal.
-        if (native and std.mem.eql(u8, prefix, "Testfail")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Testfail")) {
             try writer.writeAll("Testfail-candidate\tfirst\n");
             try writer.flush();
             return error.SyntheticProviderFailed;
         }
-        if (native and std.mem.eql(u8, prefix, "Testmalformed")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Testmalformed")) {
             try writer.writeAll("Testmalformed-candidate\tfirst\nmalformed\n");
             try writer.flush();
             return;
         }
-        if (native and std.mem.eql(u8, prefix, "Testpartial")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Testpartial")) {
             try writer.writeAll("Testpartial-candidate\tfirst");
             try writer.flush();
             return;
         }
-        if (native and std.mem.eql(u8, prefix, "Testnul")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Testnul")) {
             try writer.writeAll("Testnul-candidate\tfirst\n\x00");
             try writer.flush();
             return;
         }
-        if (native and std.mem.eql(u8, prefix, "Testbadutf8")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Testbadutf8")) {
             try writer.writeAll("Testbadutf8-candidate\tfirst\nTestbadutf8-bad\t\xff\n");
             try writer.flush();
             return;
         }
-        if (native and std.mem.eql(u8, prefix, "Teststall")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Teststall")) {
             try writer.writeAll("Teststall-candidate\tfirst\n");
             try writer.flush();
             try std.Io.sleep(init.io, .fromSeconds(15), .awake);
             return;
         }
-        if (native and std.mem.eql(u8, prefix, "Teststderr")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Teststderr")) {
             var stderr_buffer: [4096]u8 = undefined;
             var stderr = std.Io.File.stderr().writer(init.io, &stderr_buffer);
             const block: [4096]u8 = @splat('e');
@@ -94,44 +94,44 @@ pub fn main(init: std.process.Init) !void {
             try writer.flush();
             return;
         }
-        if (native and std.mem.eql(u8, prefix, "Testsmart")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Testsmart")) {
             var records: cli.shell.Records = .{ .writer = writer };
             try records.write("Testsmart ’quote‘", "Smart quotes");
             try writer.flush();
             return;
         }
-        if (native and std.mem.eql(u8, prefix, "Teststop")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Teststop")) {
             var records: cli.shell.Records = .{ .writer = writer };
             try records.write("--%", "Stop parsing");
             try records.write("Teststop-candidate", "Ordinary candidate");
             try writer.flush();
             return;
         }
-        if (native and std.mem.eql(u8, prefix, "Testcwd")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Testcwd")) {
             const cwd = try std.process.currentPathAlloc(init.io, init.arena.allocator());
             var records: cli.shell.Records = .{ .writer = writer };
             try records.write("Testcwd-candidate", cwd);
             try writer.flush();
             return;
         }
-        if (native and std.mem.eql(u8, prefix, "Testlarge")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Testlarge")) {
             try writer.writeAll("Testlarge-candidate\tfirst\n");
             const block: [1024]u8 = @splat('a');
             for (0..65) |_| try writer.writeAll(&block);
             try writer.flush();
             return;
         }
-        if (native and std.mem.eql(u8, prefix, "Testcount")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Testcount")) {
             for (0..257) |_| try writer.writeAll("Testcount-candidate\tfirst\n");
             try writer.flush();
             return;
         }
-        if (native and std.mem.eql(u8, prefix, "Testcontrol")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Testcontrol")) {
             try writer.writeAll("Testcontrol-candidate\tfirst\nTestcontrol-bad\tbad\tfield\n");
             try writer.flush();
             return;
         }
-        if (native and std.mem.eql(u8, prefix, "Testedge")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Testedge")) {
             const token = "Testedge-candidate";
             const description: [cli.shell.max_bytes - token.len - 2]u8 = @splat('a');
             var records: cli.shell.Records = .{ .writer = writer };
@@ -139,7 +139,7 @@ pub fn main(init: std.process.Init) !void {
             try writer.flush();
             return;
         }
-        if (native and std.mem.eql(u8, prefix, "Testedgecount")) {
+        if (is_shell_endpoint and std.mem.eql(u8, prefix, "Testedgecount")) {
             var records: cli.shell.Records = .{ .writer = writer };
             for (0..cli.shell.max_records) |i| {
                 var token: [64]u8 = undefined;
@@ -164,7 +164,7 @@ pub fn main(init: std.process.Init) !void {
             .suggestions => |value| value,
         };
         for (suggestions.candidates) |candidate| {
-            if (native) {
+            if (is_shell_endpoint) {
                 try records.writeStatic(candidate);
                 continue;
             }
@@ -174,7 +174,7 @@ pub fn main(init: std.process.Init) !void {
             try emit(writer, .{ .value = token.buffered(), .description = candidate.description });
         }
         if (suggestions.value) |request| {
-            if (native and request.accepts(suggestions.scope, "Fish (printf SUBSTITUTED)") and
+            if (is_shell_endpoint and request.accepts(suggestions.scope, "Fish (printf SUBSTITUTED)") and
                 std.mem.startsWith(u8, "Fish (printf SUBSTITUTED)", request.prefix) and
                 request.source == .argument and request.source.argument.kind == .text)
             {
@@ -200,7 +200,7 @@ pub fn main(init: std.process.Init) !void {
             };
             for (values) |value| {
                 if (!std.mem.startsWith(u8, value, request.prefix) or !request.accepts(suggestions.scope, value)) continue;
-                if (native) {
+                if (is_shell_endpoint) {
                     try records.writeAttached(request.attachment, value, "Synthetic dynamic candidate");
                     continue;
                 }
