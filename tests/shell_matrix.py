@@ -1,4 +1,7 @@
 """Actual shell argv and fixture result transport; never load user profiles."""
+if not __debug__:
+    raise SystemExit("This test requires Python assertions; disable optimization")
+
 import json
 import os
 import pathlib

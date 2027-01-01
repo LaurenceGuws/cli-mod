@@ -1,4 +1,7 @@
 """Verify actual stream detection and literal output through pipes and a private PTY."""
+if not __debug__:
+    raise SystemExit("This test requires Python assertions; disable optimization")
+
 import errno
 import os
 import pathlib

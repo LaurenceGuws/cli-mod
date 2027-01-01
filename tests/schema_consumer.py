@@ -1,4 +1,7 @@
 """Discover the synthetic executable's grammar as an independent JSON consumer."""
+if not __debug__:
+    raise SystemExit("This test requires Python assertions; disable optimization")
+
 import json
 import pathlib
 import subprocess
