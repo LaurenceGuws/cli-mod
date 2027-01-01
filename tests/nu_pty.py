@@ -46,7 +46,7 @@ read_until = partial(pty_read_until, seconds=6, reply_cursor=True)
 
 def inserted(fd, line, expected, replacement, cursor="", allow_known_suffix=False):
     send(fd, PROGRAM + " " + line + cursor + "\t")
-    read_until(fd, literal(replacement).encode())
+    read_until(fd, literal(replacement).encode(), match_redraw=True)
     send(fd, "\r")
     output = read_until(fd, MARKER)
     tail = output.split(MARKER, 1)[1]
@@ -136,7 +136,7 @@ def main():
         interactive = init + (
             '; $env.PROMPT_COMMAND = {|| "CLI_MOD_PROMPT> "}; '
             '$env.PROMPT_COMMAND_RIGHT = {|| ""}; $env.PROMPT_INDICATOR = ""; '
-            '$env.config.show_banner = false'
+            '$env.config.show_banner = false; $env.config.show_hints = false'
         )
         pid, fd = pty.fork()
         if pid == 0:

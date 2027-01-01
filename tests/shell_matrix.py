@@ -26,6 +26,11 @@ shells = {
     "nu": (["--no-config-file", "-c"], "^$env.CLI_MOD_PROBE"),
 }
 
+executables = {name: shutil.which(name) for name in shells}
+missing = [name for name, path in executables.items() if not path]
+if missing:
+    raise SystemExit("shell-test: missing shells: " + ", ".join(missing))
+
 def quote(shell, value):
     if shell == "fish":
         return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
@@ -36,13 +41,10 @@ def quote(shell, value):
     return shlex.quote(value)
 
 def execute(shell, args):
-    executable = shutil.which(shell)
-    if executable is None:
-        raise RuntimeError(f"{shell} is not installed")
     flags, call = shells[shell]
     script = call + " " + " ".join(quote(shell, arg) for arg in args)
     completed = subprocess.run(
-        [executable, *flags, script], env=environment,
+        [executables[shell], *flags, script], env=environment,
         capture_output=True, timeout=15, check=False,
     )
     if completed.returncode != 0 or completed.stderr:

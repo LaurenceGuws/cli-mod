@@ -1,14 +1,18 @@
 """Small bounded PTY I/O helpers for native shell qualification."""
 import errno
 import os
+import re
 import select
 import time
 
-def read_until(fd, marker, seconds=5, *, reply_cursor=False):
+def read_until(fd, marker, seconds=5, *, reply_cursor=False, match_redraw=False):
     deadline = time.monotonic() + seconds
     data = bytearray()
     scan = 0
     while marker not in data:
+        # Reedline can repaint just the suffix, with cursor controls between fragments.
+        if match_redraw and marker in re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", data):
+            break
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
             raise AssertionError(f"PTY timeout waiting for {marker!r}: {bytes(data)!r}")
