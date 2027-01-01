@@ -1,2 +1,3 @@
 /.zig-cache/
 /zig-out/
+/tests/__pycache__/*.pyc
