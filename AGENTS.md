@@ -9,9 +9,9 @@ implemented guarantees.
   remain consumer-owned.
 - Keep the library dependency-free beyond Zig's standard library. Do not import
   product source or depend on a particular shell, host layout or terminal UI.
-- Prefer direct declarations and control flow. One grammar must serve the parser
-  and future help, completion and introspection interfaces. No separate mirrored
-  command catalogue.
+- Prefer direct declarations and control flow. Parsing, help, completion and
+  machine-readable discovery share one grammar. Do not mirror the command
+  catalogue.
 - The grammar discovery document is a versioned public wire contract, not
   serialization of internal implementation types. Preserve v1 field meanings;
   expose no runtime values, internal action tags or implicit execution.
