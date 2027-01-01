@@ -101,6 +101,10 @@ pub const Option = struct {
     /// Explicit value for a present literal-policy option when the next token
     /// is absent or begins with "--". Unlike default_value, this binds an occurrence.
     value_if_omitted: ?Value = null,
+
+    fn acceptsAttachedValue(self: *const Option) bool {
+        return self.kind != .flag and self.value_syntax != .next_literal;
+    }
 };
 
 /// A positional slot. Only the final slot may be optional or repeated.
@@ -502,7 +506,7 @@ pub fn Grammar(comptime Action: type) type {
             {
                 if (std.mem.indexOfScalar(u8, prefix, '=')) |offset| {
                     if (findOption(&state.scope, prefix[0..offset])) |option| {
-                        if (option.kind != .flag and option.value_syntax != .next_literal and optionAvailable(state, option)) {
+                        if (option.acceptsAttachedValue() and optionAvailable(state, option)) {
                             result.value = .{
                                 .source = .{ .option = option },
                                 .prefix = prefix[offset + 1 ..],
@@ -753,14 +757,11 @@ pub fn Grammar(comptime Action: type) type {
                     if (conflict(scope, scratch[0..used], spec.name)) |relation| {
                         return .{ .failure = relationFailure(scope, .conflicting_options, at, relation) };
                     }
-                    if (equals != null and spec.value_syntax == .next_literal) {
+                    if (equals != null and !spec.acceptsAttachedValue()) {
                         return .{ .failure = fail(scope, .unexpected_value, at, spec.name) };
                     }
                     const option_index = at;
-                    const value: Value = if (spec.kind == .flag) blk: {
-                        if (equals != null) return .{ .failure = fail(scope, .unexpected_value, at, spec.name) };
-                        break :blk .{ .flag = {} };
-                    } else blk: {
+                    const value: Value = if (spec.kind == .flag) .{ .flag = {} } else blk: {
                         if (spec.value_if_omitted) |value| {
                             if (equals == null and (at + 1 == argv.len or std.mem.startsWith(u8, argv[at + 1], "--"))) {
                                 if (at + 1 == argv.len and prefix != null and !std.mem.startsWith(u8, prefix.?, "--")) {

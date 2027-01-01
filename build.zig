@@ -11,8 +11,10 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     const tests = b.step("test", "Run module and consumer tests");
+    const unit = b.step("test-unit", "Run library and consumer tests without compiler rejection cases");
+    tests.dependOn(unit);
     const library_tests = b.addTest(.{ .root_module = cli });
-    tests.dependOn(&b.addRunArtifact(library_tests).step);
+    unit.dependOn(&b.addRunArtifact(library_tests).step);
     for ([_][]const u8{ "tests/consumer.zig", "tests/grammar_features.zig", "tests/introspection.zig", "tests/terminal.zig", "tests/paths.zig" }) |source| {
         const consumer = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(source),
@@ -20,72 +22,17 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .imports = &.{.{ .name = "cli", .module = cli }},
         }) });
-        tests.dependOn(&b.addRunArtifact(consumer).step);
+        unit.dependOn(&b.addRunArtifact(consumer).step);
     }
-    const invalid_cases = [_][]const u8{
-        "ambiguous CLI alias",
-        "CLI option shadows an inherited option",
-        "only the final CLI positional may be optional or repeated",
-        "invalid or reserved CLI short option",
-        "CLI command depth exceeds eight",
-        "invalid CLI command description",
-        "invalid CLI positional declaration",
-        "invalid CLI option value label",
-        "invalid CLI example",
-        "CLI choices require text syntax",
-        "duplicate CLI choice",
-        "invalid CLI choice",
-        "CLI option occurrence limit must be positive",
-        "invalid CLI option default",
-        "invalid CLI option default",
-        "invalid CLI option default",
-        "invalid CLI option default",
-        "invalid CLI option default",
-        "invalid CLI option relation",
-        "invalid CLI option relation",
-        "duplicate CLI option relation",
-        "contradictory CLI option relation",
-        "required CLI options cannot conflict",
-        "duplicate CLI option relation",
-        "CLI enum choices require at least one named tag",
-        "invalid CLI version option",
-        "duplicate CLI version option",
-        "CLI root option collides with version option",
-        "version options belong to the CLI root",
-        "CLI flag cannot select value syntax",
-        "CLI forwarding requires a delimiter",
-        "CLI version topic must be a canonical executable leaf without inputs",
-        "invalid CLI literal positional policy",
-        "invalid CLI literal positional policy",
-        "literal CLI arguments cannot inherit options",
-        "CLI required child policy needs a non-executable group",
-        "invalid CLI positional-first policy",
-        "invalid CLI literal required positional policy",
-        "invalid CLI literal required positional policy",
-        "invalid CLI omitted option value",
-        "invalid CLI omitted option value",
-        "invalid CLI omitted option value",
-        "CLI prefix-only option needs an inherited non-executable group option",
-        "CLI prefix-only option needs an inherited non-executable group option",
-        "CLI leading forwarding cannot require local inputs",
-        "CLI leading forwarding cannot require local inputs",
-        "options on a non-executable CLI group must be inherited",
-        "invalid CLI command description",
-        "invalid CLI option declaration",
-        "invalid CLI positional declaration",
-        "invalid CLI example",
-        "CLI exclusion requires a visible inherited option",
-        "CLI exclusion requires a visible inherited option",
-        "duplicate CLI inherited option exclusion",
-        "CLI exclusion requires a visible inherited option",
-        "CLI exclusion requires a visible inherited option",
-        "invalid CLI option relation",
-    };
-    for (invalid_cases, 0..) |message, index| {
+    const invalid = b.step("test-invalid", "Run compile failures, optionally selecting one with -Dcase=NAME");
+    const selected = b.option([]const u8, "case", "Named rejection to run with test-invalid");
+    const cases = @import("tests/invalid.zig").cases;
+    var matched = false;
+    inline for (@typeInfo(@TypeOf(cases)).@"struct".field_names) |name| {
         const scenario = b.addOptions();
-        scenario.addOption(usize, "index", index);
+        scenario.addOption([]const u8, "name", name);
         const negative = b.addTest(.{
-            .name = b.fmt("invalid-grammar-{d}", .{index}),
+            .name = "invalid-grammar-" ++ name,
             .root_module = b.createModule(.{
                 .root_source_file = b.path("tests/invalid.zig"),
                 .target = target,
@@ -94,9 +41,14 @@ pub fn build(b: *std.Build) void {
             }),
         });
         negative.root_module.addOptions("scenario", scenario);
-        negative.expect_errors = .{ .contains = message };
+        negative.expect_errors = .{ .contains = @field(cases, name) };
         tests.dependOn(&negative.step);
+        if (selected == null or std.mem.eql(u8, selected.?, name)) {
+            invalid.dependOn(&negative.step);
+            matched = true;
+        }
     }
+    if (!matched) invalid.dependOn(&b.addFail("unknown rejection case; see tests/invalid.zig").step);
     const shell_probe = b.addExecutable(.{
         .name = "cli-mod-shell-probe",
         .root_module = b.createModule(.{
@@ -146,7 +98,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     }) });
-    tests.dependOn(&b.addRunArtifact(width_test).step);
+    unit.dependOn(&b.addRunArtifact(width_test).step);
     const terminal_probe = b.addExecutable(.{
         .name = "cli-mod-terminal-probe",
         .root_module = b.createModule(.{

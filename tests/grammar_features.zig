@@ -894,10 +894,28 @@ const attached_literal_root: AttachedLiteral.Command = .{
             .{ .name = "region", .short = 'r', .description = "Rectangle", .kind = .text, .value_syntax = .literal },
             .{ .name = "grid", .description = "Grid", .kind = .unsigned, .value_syntax = .literal, .value_if_omitted = .{ .unsigned = 100 } },
             .{ .name = "label", .description = "Label", .kind = .text, .value_syntax = .literal, .value_if_omitted = .{ .text = "auto" } },
+            .{ .name = "title", .description = "Title", .kind = .text },
+            .{ .name = "path", .description = "Path", .kind = .text, .value_syntax = .next_literal },
             .{ .name = "quiet", .description = "Quiet" },
         },
     }},
 };
+
+test "completion and parsing agree on equals-attached values" {
+    var scratch: [1]cli.Binding = undefined;
+    var candidates: [4]cli.Candidate = undefined;
+    for ([_][]const u8{ "--title=-2", "-r=-2", "--path=-2", "--quiet=-2" }, [_]bool{ true, true, false, false }) |token, admitted| {
+        const result = AttachedLiteral.complete(&attached_literal_root, &.{"capture"}, token, &scratch, &candidates, .{}).suggestions;
+        try std.testing.expectEqual(admitted, result.value != null);
+        if (result.value) |request| try std.testing.expect(request.accepts(result.scope, "-2"));
+        const parsed = AttachedLiteral.parse(&attached_literal_root, &.{ "capture", token }, &scratch, .{});
+        if (admitted) {
+            try std.testing.expect(parsed == .invoke);
+        } else {
+            try std.testing.expectEqual(cli.Code.unexpected_value, parsed.failure.code);
+        }
+    }
+}
 
 test "literal policy admits attached and separate tokens and keeps explicit defaults distinct" {
     var scratch: [16]cli.Binding = undefined;
@@ -935,5 +953,6 @@ test "literal policy admits attached and separate tokens and keeps explicit defa
     try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\"value_syntax\":\"literal\"") != null);
     writer = .fixed(&bytes);
     try AttachedLiteral.writeHelp(label.scope, &writer, .plain);
-    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "literal separate or equals-attached value") != null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "Rectangle; literal separate or equals-attached value") != null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "Path; separate literal value") != null);
 }

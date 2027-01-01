@@ -127,7 +127,27 @@ test "signed positional and attached values remain explicit" {
     try std.testing.expectEqual(@as(i64, -7), focus.option("x").?.signed);
 }
 
-test "arbitrary argv either produces an admitted invocation or an exact diagnostic" {
+test "a non-digit inside an attached coordinate identifies the exact option and scope" {
+    var scratch: [3]cli.Binding = undefined;
+    var option = "--x=-1?2".*;
+    for (1..256) |byte| {
+        if (byte >= '0' and byte <= '9') continue;
+        option["--x=-1".len] = @intCast(byte);
+        const result = parse(&.{ "win", "f", "42", "--agent=operator", &option }, &scratch);
+        try std.testing.expect(result == .failure);
+        const failure = result.failure;
+        try std.testing.expectEqual(cli.Code.invalid_value, failure.code);
+        try std.testing.expectEqual(@as(?usize, 4), failure.index);
+        try std.testing.expectEqualStrings("x", failure.subject orelse return error.MissingSubject);
+        const path = failure.scope.path();
+        try std.testing.expectEqual(@as(usize, 3), path.len);
+        try std.testing.expectEqualStrings("desk", path[0].name);
+        try std.testing.expectEqualStrings("window", path[1].name);
+        try std.testing.expectEqualStrings("focus", path[2].name);
+    }
+}
+
+test "argv sampled from a fixed vocabulary preserves routing and result bounds" {
     try std.testing.fuzz({}, fuzz, .{});
 }
 

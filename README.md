@@ -384,16 +384,20 @@ regeneration gate needs Python with Unicode 16.0.0 data.
 Requires Zig 0.17.0. There are no third-party package dependencies.
 
 ```sh
+zig build test-unit
+zig build test-invalid -Dcase=alias_collision
 zig build test
 zig build test -Doptimize=ReleaseSafe
 zig build check
 ```
 
-The test step runs source-local tests, a consumer importing the actual module,
-and compiler-negative declaration fixtures. The check step also checks
-formatting and runs the repository's zig-audit gate (requires zig-audit on
-PATH and a Git checkout). The default build runs tests; there is no installed
-program or runtime component.
+Use `test-unit` for the library and consumer edit loop. `test-invalid` runs
+the compiler rejection cases; select one by name with `-Dcase=NAME` (see
+`cases` in `tests/invalid.zig`). Unknown names fail. The default build,
+`test` and `check` always run both suites in full, even with a selector.
+The `check` step also verifies formatting and runs zig-audit. It requires a
+Git checkout and zig-audit on PATH. There is no installed program or runtime
+component.
 
 To consume a reviewed release, add a dependency pinned to its immutable
 revision and Zig package content hash, then import
